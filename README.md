@@ -1126,27 +1126,165 @@ async def lifespan(app: FastAPI):
 
 ## 8. Parking Service i Reservation Service — LAB4
 
-> Miejsce na dokumentację LAB4 dla Parking Service i Reservation Service. Podsekcje poniżej to szkielet do uzupełnienia po wykonaniu zadania; nie zawierają jeszcze wyników.
+W LAB4 obie usługi z LAB3 są dostępne przez **wspólną bramkę** Spring Cloud Gateway na porcie 8080. Bramka jest jedna dla pary autorów (zgodnie z instrukcją: „Wspólna bramka API Gateway (:8080) kierująca ruch zewnętrzny do usług obu autorów”): trasy `session` i `billing` opisano w [sekcji 13](#gateway-lab4), a ta sekcja opisuje dodane trasy `parking` i `reservations`. Bramka nie zawiera logiki biznesowej ani dostępu do baz — przekazuje żądania do usług odnalezionych w Eurece po nazwie logicznej (`lb://`).
 
-### Zakres i decyzje projektowe
+```mermaid
+flowchart LR
+    C[Klient] --> G[API Gateway · 8080]
+    G -. pobranie rejestru .-> E[Eureka · 8761]
+    G --> P[Parking Service · 8101]
+    G --> R[Reservation Service · 8102]
+    R -->|GET /spaces/id, bezpośrednio| P
+    P -. rejestracja .-> E
+    R -. rejestracja i odkrywanie .-> E
+    P --> D[(SQLite · app.db)]
+    P --> X[(Redis · 6379)]
+```
 
-_Do uzupełnienia._
+Wywołanie Reservation Service → Parking Service (`do_service`, `timeout=2`) **nie przechodzi przez bramkę**: idzie bezpośrednio pod adres instancji z Eureki. Bramka obsługuje tylko ruch zewnętrzny, a wywołanie wewnętrzne przez nią dodawałoby zbędny przeskok i drugi punkt awarii.
+
+### Trasy i limity czasu
+
+| Metoda i ścieżka klienta | ID trasy | URI | Ścieżka po `StripPrefix=1` | Odpowiedzialność i właściciel danych |
+|---|---|---|---|---|
+| `GET /api/parking-lots` | parking | `lb://PARKING-SERVICE` | `/parking-lots` | Lista parkingów; dane w SQLite Parking Service |
+| `POST /api/parking-lots` | parking | `lb://PARKING-SERVICE` | `/parking-lots` | Utworzenie parkingu (`201`, `409` przy duplikacie nazwy, `422`) |
+| `GET /api/parking-lots/{id}` | parking | `lb://PARKING-SERVICE` | `/parking-lots/{id}` | Odczyt parkingu (`404`) |
+| `GET /api/parking-lots/{id}/spaces` | parking | `lb://PARKING-SERVICE` | `/parking-lots/{id}/spaces` | Lista miejsc z filtrami `status` i `type` |
+| `POST /api/parking-lots/{id}/spaces` | parking | `lb://PARKING-SERVICE` | `/parking-lots/{id}/spaces` | Dodanie miejsca (`201`, `404`, `409`, `422`) |
+| `GET /api/spaces/{id}` | parking | `lb://PARKING-SERVICE` | `/spaces/{id}` | Odczyt miejsca z cache Redis lub SQLite (`X-Cache`) |
+| `PATCH /api/spaces/{id}/status` | parking | `lb://PARKING-SERVICE` | `/spaces/{id}/status` | Zmiana statusu z regułą przejść (`409`) i unieważnieniem cache |
+| `POST /api/reservations` | reservations | `lb://RESERVATION-SERVICE` | `/reservations` | Utworzenie rezerwacji po sprawdzeniu miejsca w Parking Service (`201`, `404`, `409`, `422`, `502`, `503`) |
+| `GET /api/reservations` | reservations | `lb://RESERVATION-SERVICE` | `/reservations` | Lista rezerwacji (pamięć procesu) |
+| `GET /api/reservations/{id}` | reservations | `lb://RESERVATION-SERVICE` | `/reservations/{id}` | Odczyt rezerwacji (`404`) |
+
+Wzorce `Path`: `/api/parking-lots,/api/parking-lots/**,/api/spaces/**` oraz `/api/reservations,/api/reservations/**`. Pierwszy wzorzec w każdej parze obejmuje samą kolekcję, drugi zasoby pod nią. Trasy nie nakładają się z trasami `session` i `billing`.
+
+**Endpointy tylko wewnętrzne (poza bramką):** `/health` i `/ready` (diagnostyka pojedynczych procesów; na porcie bramki `/health` sprawdza samą bramkę) oraz `/docs`, `/redoc` i `/openapi.json` (kontrakty usług przegląda się na ich portach 8101 i 8102). Przez bramkę zwracają `404` bez nagłówka `X-Gateway`, bo nie ma dla nich trasy. Bramka nie uwierzytelnia ani nie blokuje dostępu bezpośredniego do portów usług.
+
+Bramka ma 1000 ms na zestawienie połączenia i 5 s na odpowiedź usługi ([konfiguracja](gateway/src/main/resources/application.yml)). Wywołanie Reservation → Parking ma limit 2 s, więc przy niedostępnym Parking Service Reservation zdąży zwrócić własne kontrolowane `503` (`Parking Service is unavailable`), zanim bramka przerwie połączenie.
 
 ### Uruchomienie i zatrzymanie
 
-_Do uzupełnienia._
+Polecenia dla PowerShella, z głównego katalogu projektu; każdy proces w osobnym terminalu. Zależności Pythona instaluje się w `.venv` z `services/parking-service/requirements.txt` i `services/reservation-service/requirements.txt`.
+
+1. Docker Desktop, następnie Redis i Eureka:
+
+   ```powershell
+   docker start lab2-redis      # lub: docker run -d --name lab2-redis -p 6379:6379 redis:7-alpine
+   docker compose up --build -d eureka   # panel: http://127.0.0.1:8761
+   ```
+
+2. Parking Service (`CACHE_PREFIX` jest wymagany, pozostałe zmienne mają wartości domyślne):
+
+   ```powershell
+   cd services\parking-service
+   $env:CACHE_PREFIX = "lab4:parkivo:parking-service"
+   ..\..\.venv\Scripts\python.exe -m uvicorn app.main:app --port 8101
+   ```
+
+3. Reservation Service (bez wymaganych zmiennych):
+
+   ```powershell
+   cd services\reservation-service
+   ..\..\.venv\Scripts\python.exe -m uvicorn app.main:app --port 8102
+   ```
+
+4. Po kilku sekundach `PARKING-SERVICE` i `RESERVATION-SERVICE` mają status `UP` w panelu Eureki. Wtedy bramka:
+
+   ```powershell
+   cd gateway
+   mvn spring-boot:run
+   ```
+
+5. Sprawdzenie: `curl.exe -i http://127.0.0.1:8080/api/parking-lots` zwraca `200` i `X-Gateway: lab4`.
+
+Zatrzymanie: `Ctrl+C` w terminalach bramki i obu usług, potem `docker compose stop eureka` i `docker stop lab2-redis`. Zmiany `application.yml` wymagają ponownego uruchomienia bramki (nie ma automatycznego przeładowania).
+
+| Zmienna | Domyślnie | Znaczenie |
+|---|---|---|
+| `CACHE_PREFIX` | brak (wymagana) | prefiks kluczy Redis Parking Service |
+| `EUREKA_SERVER_URL` | `http://127.0.0.1:8761` | adres rejestru, bez końcowego `/eureka` |
+| `SERVICE_NAME`, `SERVICE_PORT` | `PARKING-SERVICE`/`8101`, `RESERVATION-SERVICE`/`8102` | nazwa logiczna i port zgłaszane do Eureki |
+| `DATABASE_URL`, `REDIS_URL`, `CACHE_TTL_SECONDS` | `sqlite:///./app.db`, `redis://localhost:6379/0`, `60` | konfiguracja Parking Service |
+| `GATEWAY_PORT`, `GATEWAY_EUREKA_URL` | `8080`, `http://127.0.0.1:8761/eureka/` | port i rejestr bramki |
+| `GATEWAY_URL` | `http://127.0.0.1:8080` | adres bramki w testach integracyjnych |
 
 ### Testy i dane
 
-_Do uzupełnienia._
+Testy jednostkowe nie wymagają Eureki, Redisa ani bramki (atrapy). Testy integracyjne łączą się z prawdziwą bramką na porcie 8080 i wymagają działających wszystkich procesów z poprzedniej sekcji.
 
-### Wyniki weryfikacji
+```powershell
+cd services\parking-service; ..\..\.venv\Scripts\python.exe -m pytest -q; cd ..\..
+cd services\reservation-service; ..\..\.venv\Scripts\python.exe -m pytest -q; cd ..\..
+.venv\Scripts\python.exe -m pytest tests/integration/test_parking_reservation_gateway.py -q
+```
 
-_Do uzupełnienia._
+| Zestaw | Wynik |
+|---|---:|
+| Parking Service (jednostkowe) | 29/29 |
+| Reservation Service (jednostkowe) | 10/10 |
+| Integracja przez bramkę (`tests/integration/test_parking_reservation_gateway.py`) | 6/6 |
 
-### Dokumentacja techniczna i autorstwo
+Testy integracyjne ([plik](tests/integration/test_parking_reservation_gateway.py)) nie zależą od danych z wcześniejszych uruchomień: każdy test tworzy przez bramkę własny parking i miejsce o unikalnych nazwach (`uuid`). Pliki `*.db` nie są kasowane, więc po testach w `app.db` zostają utworzone parkingi — w API nie ma operacji usuwania.
 
-_Do uzupełnienia._
+| Test | Co wykazuje |
+|---|---|
+| `test_read_space_through_gateway_is_cached` | `200`, pola JSON, `X-Gateway: lab4`, `X-Cache`: `MISS` potem `HIT` |
+| `test_status_change_through_gateway_invalidates_cache` | `PATCH` (`200`), następny `GET` ma `MISS` i nowy status, kolejny `HIT` |
+| `test_create_and_read_reservation_through_gateway` | `POST /api/reservations` (`201`), osobny `GET` i lista potwierdzają zapis |
+| `test_business_rule_violation_is_forwarded_as_409` | `OCCUPIED → RESERVED` daje `409`, a stan miejsca się nie zmienia |
+| `test_reservation_errors_are_forwarded_by_gateway` | `409` (miejsce niewolne), `404` (brak miejsca), `422` (brak `user_id`), wszystkie z `X-Gateway` |
+| `test_missing_route_differs_from_missing_resource` | brak trasy: `404` bez `X-Gateway`; brak zasobu: `404` z `X-Gateway` i `detail` |
+
+### Weryfikacja ręczna przez bramkę
+
+Żądania wykonano `curl.exe -i` na działającej bramce (`:8080`). Stan początkowy: parking `1` z miejscem `A-01` (`id=1`, `FREE`), pusta lista rezerwacji. Stan przywrócono przez `PATCH /api/spaces/1/status` ze statusem `FREE`.
+
+| Krok | Żądanie | Oczekiwano | Wynik rzeczywisty | Zrzut |
+|---|---|---|---|---|
+| 1. Trasy | `GET /api/parking-lots`, `GET /api/reservations`, `GET /not-a-route` | `200` z `X-Gateway`, `200` z `X-Gateway`, `404` bez `X-Gateway` | zgodny: lista parkingów, `[]`, a `404` w formacie WebFlux bez nagłówka | ![Trasy](docs/screenshots/img_5.png) |
+| 2. Cache | dwa razy `GET /api/spaces/1` | `X-Cache: MISS`, potem `HIT`, oba z `X-Gateway` | zgodny | ![Cache](docs/screenshots/img_6.png) |
+| 3. Zapis i unieważnienie | `PATCH /api/spaces/1/status` z `{"status": "OCCUPIED"}`, potem dwa razy `GET /api/spaces/1` | `200`, następnie `MISS` z nowym statusem, potem `HIT` | zgodny: `200` i `OCCUPIED`, potem `MISS` i `HIT` | ![Zapis](docs/screenshots/img_7.png) |
+| 4. Konflikt rezerwacji | `POST /api/reservations` z `{"space_id": 1, "user_id": "u1"}` przy miejscu `OCCUPIED` | `409` i `Space not available` z `X-Gateway` | zgodny | ![Konflikt](docs/screenshots/img_8.png) |
+
+
+### Eksperymenty awarii
+
+Próby wykonano 01.12.2026 na rzeczywistym środowisku (Eureka `8761`, Redis `6379`, Parking Service `8101`, Reservation Service `8102`, bramka `8080`, baza `app.db`), skryptem, który zapisał każdą odpowiedź z godziną. Procesy zatrzymywano wymuszenie (`taskkill /T /F`), czyli jak po awarii procesu: usługa **nie wyrejestrowała się** z Eureki. Przed próbami wszystkie procesy działały, a trasy zwracały `200`.
+
+| Stan procesów i żądanie | Wynik | Nagłówki i wniosek |
+|---|---|---|
+| 1. Wszystkie procesy działały. `GET /api/spaces/999999999` | `404`, `{"detail":"Space 999999999 not found"}` | `X-Gateway: lab4`. Żądanie doszło przez trasę `parking` do Parking Service, a `404` pochodzi z kodu usługi. |
+| 2. Wszystkie procesy działały. `GET /not-a-route` | `404`, JSON WebFlux z polami `timestamp`, `path`, `status`, `error`, `requestId` | Brak `X-Gateway`. Żaden `Path` nie pasuje, więc odpowiada sama bramka. |
+| 3. Zatrzymano Reservation Service. `GET /api/reservations` w chwili zatrzymania i co 15 s przez 136 s; równolegle `GET /api/parking-lots` | Rezerwacje: `500` w każdej próbie (domyślny JSON WebFlux). Parkingi: `200` | Błąd bramki bez `X-Gateway`. Wpis zatrzymanej usługi został w kopii rejestru, więc bramka próbowała połączyć się pod stary adres. Trasa `parking` działała niezależnie. |
+| 4. Reservation Service uruchomiono ponownie, następnie zatrzymano Parking Service. `GET /api/parking-lots`, `GET /api/spaces/1`, `POST /api/reservations` (`space_id=1`), `GET /api/reservations`; `GET /api/parking-lots` co 20 s przez 100 s | Parkingi i miejsce: `500` przez cały czas. `POST /api/reservations`: `503`, `{"detail":"Parking Service is unavailable"}`. Lista rezerwacji: `200`, `[]` | Trasa `parking` zawodzi tak samo jak w próbie 3. `503` jest kontrolowanym błędem Reservation Service z LAB3 (jej wywołanie ma limit 2 s, a bramka czeka 5 s) i ma `X-Gateway`. Zależna od Parking Service operacja zawodzi, a niezależny odczyt listy działa. Lista jest pusta, bo rezerwacje są w pamięci procesu i znikły przy restarcie Reservation Service. |
+| 5. Usługi uruchomiono ponownie, bramka działała przez cały czas | Reservation Service: `200` na trasie po **3 s** od uruchomienia procesu. Parking Service: `200` po **3 s**; `POST /api/reservations` → `201`, `id` rezerwacji `1` | Bramki nie restartowano. Restart zadziałał od razu, bo usługa wróciła pod ten sam adres, który bramka miała w kopii rejestru. Licznik `id` rezerwacji zaczął się od nowa (dane w pamięci). |
+| 6. Zatrzymano bramkę. `GET :8080/api/parking-lots`, potem bezpośrednio `GET :8101/health` i `GET :8102/health` | Bramka: odmowa połączenia TCP (`curl`: kod `000`, exit `7`), bez odpowiedzi HTTP. Oba `/health`: `200` | Bramka jest pojedynczym punktem wejścia, a usługi działają niezależnie od niej. Po ponownym uruchomieniu bramki (`mvn spring-boot:run`) `/health` odpowiedziało po 6 s, a trasa `parking` zwróciła `200` od razu. |
+
+Zestawienie źródeł błędów widzianych przez klienta:
+
+| Wynik u klienta | Miejsce powstania | Przyczyna | `X-Gateway: lab4` |
+|---|---|---|---|
+| `404` + `{"detail": "..."}` | usługa FastAPI | zasób nie istnieje | tak |
+| `404` + JSON WebFlux (`path`, `requestId`) | bramka | ścieżka nie pasuje do żadnej trasy | nie |
+| `409` | Parking Service lub Reservation Service | reguła przejść statusów, duplikat albo miejsce niewolne | tak |
+| `422` | usługa FastAPI | niepoprawne dane (np. brak `user_id`) | tak |
+| `503` + `{"detail": "Parking Service is unavailable"}` | Reservation Service | brak połączenia z Parking Service (limit 2 s) | tak |
+| `500` + JSON WebFlux | bramka | instancja z lokalnej kopii rejestru nie odpowiada | nie |
+| odmowa połączenia TCP | system operacyjny | bramka na `8080` wyłączona | brak odpowiedzi HTTP |
+
+Ograniczenia tych prób: usługi zatrzymano wymuszenie, więc nie sprawdzano zachowania po zatrzymaniu przez `Ctrl+C`, gdy usługa się wyrejestrowuje i po odświeżeniu kopii rejestru bramka powinna zwracać `503` (brak instancji). W próbie wymuszonej wpis w Eurece nie zniknął w czasie obserwacji (136 s i 100 s), dlatego nie zmierzono czasu odświeżenia rejestru przez bramkę. Bramka nie ponawia żądań ani nie ma wyłącznika awaryjnego, a porty `8101` i `8102` pozostają dostępne bez bramki.
+
+### Źródła techniczne i wkład autorów
+
+| Źródło i wersja użyta w projekcie | Zastosowanie | Weryfikacja |
+|---|---|---|
+| [Spring Cloud Gateway Server WebFlux — Path Route Predicate Factory](https://docs.spring.io/spring-cloud-gateway/reference/spring-cloud-gateway-server-webflux/request-predicates-factories/path-route-predicate-factory.html), 5.0.3 | Dopasowanie żądań do tras `parking` i `reservations` wzorcami `Path` (kolekcja i zasoby pod nią) | Trzy żądania: `/api/parking-lots` i `/api/reservations` wróciły z `X-Gateway: lab4`, a `/not-a-route` zwróciło `404` bez tego nagłówka |
+| [Spring Cloud Gateway Server WebFlux — StripPrefix GatewayFilter Factory](https://docs.spring.io/spring-cloud-gateway/reference/spring-cloud-gateway-server-webflux/gatewayfilter-factories/stripprefix-factory.html), 5.0.3 | Usunięcie segmentu `/api` przed przekazaniem do usługi, bo usługi nie znają tego prefiksu | `GET /api/spaces/1` trafił do `GET /spaces/1` w Parking Service (`200`, poprawny JSON) |
+| [HTTPX — QuickStart](https://www.python-httpx.org/quickstart/), 0.28.1 | Odczyt kodu, JSON i nagłówków odpowiedzi z rzeczywistej bramki w pytest | Sześć testów integracyjnych przeszło, w tym przejście z `MISS` do `HIT` i kody `404`, `409`, `422` |
+
+Autor tej części (Parking Service, Reservation Service i ich trasy w bramce): Dawid Bajek — projekt tras, konfiguracja w `application.yml`, testy integracyjne, eksperymenty awarii i dokumentacja. Bramkę (kod i konfigurację tras `session` i `billing`) przygotował Krzysztof Dąbrowski; wspólną konfigurację weryfikowano w parze. Przy konfiguracji tras, napisaniu testów i dokumentacji korzystano z Claude Code (model Claude Sonnet 5.5); wyniki zweryfikowano przez uruchomienie pytest i wykonanie rzeczywistych żądań HTTP do działającej bramki.
 
 <a id="struktura"></a>
 

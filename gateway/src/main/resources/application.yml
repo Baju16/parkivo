@@ -30,6 +30,18 @@ spring:
                 - Path=/api/billing/quote/{id},/api/billing/payments/{id}
               filters:
                 - StripPrefix=1
+            - id: parking
+              uri: lb://PARKING-SERVICE
+              predicates:
+                - Path=/api/parking-lots,/api/parking-lots/**,/api/spaces/**
+              filters:
+                - StripPrefix=1
+            - id: reservations
+              uri: lb://RESERVATION-SERVICE
+              predicates:
+                - Path=/api/reservations,/api/reservations/**
+              filters:
+                - StripPrefix=1
 
 eureka:
   client:
