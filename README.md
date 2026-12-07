@@ -84,7 +84,7 @@ flowchart LR
 
 Żadna usługa nie czyta bazy innej usługi (Database per Service). Dane z innego kontekstu są pobierane przez jego API (linie ciągłe) albo przychodzą jako zdarzenia (linie przerywane).
 
-**Jak unikamy monolitu rozproszonego i nadmiernego DRY.** Usługi można wdrażać i restartować niezależnie (scenariusz restartu w [sekcji 7](#7-wyniki-weryfikacji-i-eksperymentów-awarii-lab1lab6)), mają osobne bazy, a zmiana statusu miejsca po rezerwacji odbywa się asynchronicznie, więc Reservation Service nie czeka na zapis w Parking Service. Wywołania synchroniczne są tylko tam, gdzie decyzja wymaga aktualnych danych (czy miejsce jest wolne, czy sesja się zakończyła). Nie współdzielimy modeli domenowych ani ORM — każda usługa ma własne `models.py` i `db_models.py`. Powielony jest jedynie techniczny adapter `messaging.py`, skopiowany do każdej usługi, żeby zmiana w jednej nie wymuszała wspólnego wydania.
+**Jak unikamy monolitu rozproszonego i nadmiernego DRY.** Usługi można wdrażać i restartować niezależnie (scenariusz restartu w [sekcji 7](#7-wyniki-weryfikacji-i-eksperymentów-awarii-lab1lab6)), mają osobne bazy, a zmiana statusu miejsca po rezerwacji odbywa się asynchronicznie, więc Reservation Service nie czeka na zapis w Parking Service. Wywołania synchroniczne są tylko tam, gdzie decyzja wymaga aktualnych danych (czy miejsce jest wolne, czy sesja się zakończyła). Nie współdzielimy modeli domenowych ani ORM — każda usługa ma własne `models.py` i `db_models.py`. Powielone są jedynie techniczne adaptery (`messaging.py`, `cache.py`, `database.py`, atrapa Redisa w testach), skopiowane do każdej usługi, żeby zmiana w jednej nie wymuszała wspólnego wydania. Dlatego w `.sonarcloud.properties` wyłączono je z wykrywania duplikacji w SonarCloud (`sonar.cpd.exclusions`); pozostałe reguły analizy nadal je obejmują.
 
 **Strangler Fig i wersjonowanie przez bramkę.** Klient zna tylko adresy `/api/...` na porcie 8080. Nową wersję usługi można wprowadzić, dodając trasę, np. `/api/v2/spaces/**` → `lb://PARKING-SERVICE-V2`, i stopniowo przenosić na nią ruch, pozostawiając starą trasę dla dotychczasowych klientów. W ten sam sposób fragmenty starego systemu można zastępować usługami, zmieniając tylko konfigurację tras.
 
@@ -138,7 +138,7 @@ flowchart LR
 
 `RABBITMQ_URL=amqp://guest:guest@rabbitmq:5672/%2F` dla wszystkich usług. Każdy kontener ma `healthcheck` (HTTP `/health`, `redis-cli ping`, `rabbitmq-diagnostics`), a zależności są uruchamiane przez `depends_on` z `condition: service_healthy`: usługi czekają na Eurekę, Redis i RabbitMQ, Reservation Service na Parking Service, Billing na usługę sesji, a bramka na wszystkie cztery usługi.
 
-**Izolacja i luźne sprzężenie.** Jedynym punktem wejścia dla klienta jest bramka `127.0.0.1:8080`; porty usług, Redisa i AMQP są dostępne tylko w sieci Compose (`expose`), a na hoście opublikowano jeszcze jedynie panele diagnostyczne Eureki i RabbitMQ (oba tylko na `127.0.0.1`). Usługi komunikują się po nazwach DNS z Compose i odnajdują się przez Eurekę po nazwach logicznych, więc żaden adres ani port innej usługi nie jest wpisany w kod. Obrazy Python (`python:3.12-slim`) instalują zależności przed skopiowaniem kodu (cache warstw) i działają jako użytkownik bez uprawnień administratora; bramka i Eureka są budowane wieloetapowo (Maven → JRE), więc w obrazie nie ma Mavena ani kodu źródłowego.
+**Izolacja i luźne sprzężenie.** Jedynym punktem wejścia dla klienta jest bramka `127.0.0.1:8080`; porty usług, Redisa i AMQP są dostępne tylko w sieci Compose (`expose`), a na hoście opublikowano jeszcze jedynie panele diagnostyczne Eureki i RabbitMQ (oba tylko na `127.0.0.1`). Usługi komunikują się po nazwach DNS z Compose i odnajdują się przez Eurekę po nazwach logicznych, więc żaden adres ani port innej usługi nie jest wpisany w kod. Obrazy Python (`python:3.12-slim`) instalują zależności przed skopiowaniem kodu (cache warstw) z pliku `requirements.lock` — zablokowane wersje z sumami kontrolnymi (`--require-hashes`) i wyłącznie gotowe paczki (`--only-binary :all:`), więc podczas budowania nie są wykonywane skrypty instalacyjne pakietów — i działają jako użytkownik bez uprawnień administratora; bramka i Eureka są budowane wieloetapowo (Maven → JRE), więc w obrazie nie ma Mavena ani kodu źródłowego.
 
 ---
 
@@ -316,6 +316,8 @@ Plik `rezerwacja.json` zawiera `{"space_id": 1, "user_id": "jan"}` (w PowerShell
 py -3.12 -m venv .venv
 .venv\Scripts\python.exe -m pip install -r tests/requirements.txt -r services/parking-service/requirements.txt -r services/reservation-service/requirements.txt -r services/parking-session-service/requirements.txt -r services/billing-service/requirements.txt
 ```
+
+Plik `requirements.txt` każdej usługi zawiera zakresy wersji i służy do środowiska na hoście; obrazy instalują `requirements.lock` wygenerowany z niego poleceniem `pip-compile --generate-hashes --strip-extras --allow-unsafe --output-file requirements.lock requirements.txt` (pakiet `pip-tools`, Python 3.12). Po zmianie `requirements.txt` plik blokady trzeba wygenerować ponownie.
 
 Testy jednostkowe (atrapy `MemoryRedis`, `FakeEurekaClient`, `InMemoryEventBroker`; bez Dockera). Każdą usługę uruchamia się z jej katalogu, bo wszystkie mają pakiet `app`:
 
