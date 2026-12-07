@@ -99,6 +99,60 @@ services:
       timeout: 3s
       retries: 20
 
+  parking-service:
+    build: ./services/parking-service
+    expose:
+      - "8101"
+    environment:
+      DATABASE_URL: sqlite:////data/app.db
+      REDIS_URL: redis://redis:6379/0
+      CACHE_PREFIX: ${PARKING_CACHE_PREFIX:-parkivo:lab6:parking-service}
+      CACHE_TTL_SECONDS: "60"
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/%2F
+      EUREKA_SERVER_URL: http://eureka:8761
+      SERVICE_NAME: PARKING-SERVICE
+      SERVICE_PORT: "8101"
+      INSTANCE_HOST: parking-service
+      INSTANCE_IP: parking-service
+    volumes:
+      - parking_data:/data
+    depends_on:
+      eureka:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8101/health', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  reservation-service:
+    build: ./services/reservation-service
+    expose:
+      - "8102"
+    environment:
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/%2F
+      EUREKA_SERVER_URL: http://eureka:8761
+      SERVICE_NAME: RESERVATION-SERVICE
+      SERVICE_PORT: "8102"
+      INSTANCE_HOST: reservation-service
+      INSTANCE_IP: reservation-service
+    depends_on:
+      eureka:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      parking-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8102/health', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
   api-gateway:
     build: ./gateway
     ports:
@@ -113,6 +167,10 @@ services:
         condition: service_healthy
       billing-service:
         condition: service_healthy
+      parking-service:
+        condition: service_healthy
+      reservation-service:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
       interval: 5s
@@ -121,6 +179,7 @@ services:
       start_period: 20s
 
 volumes:
+  parking_data:
   session_data:
   billing_data:
   rabbitmq_data:
