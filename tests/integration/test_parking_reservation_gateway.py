@@ -131,3 +131,22 @@ def test_missing_route_differs_from_missing_resource(gateway):
     assert no_space.status_code == 404
     assert no_space.headers["X-Gateway"] == "lab4"
     assert "detail" in no_space.json()
+
+
+def test_reservation_event_reserves_space_through_gateway(gateway, free_space):
+    space_id = free_space["id"]
+    path = f"/api/spaces/{space_id}"
+    assert gateway.get(path).headers["X-Cache"] == "MISS"
+
+    created = gateway.post("/api/reservations", json={"space_id": space_id, "user_id": "jan"})
+    assert created.status_code == 201, created.text
+
+    # zdarzenie czeka w kolejce, dopóki Parking Service go nie odbierze
+    consumed = gateway.post("/api/spaces/consume-events")
+    assert consumed.status_code == 200, consumed.text
+    assert consumed.headers["X-Gateway"] == "lab4"
+    assert consumed.json()["applied"] >= 1
+
+    after = gateway.get(path)
+    assert after.json()["status"] == "RESERVED"
+    assert after.headers["X-Cache"] == "MISS"
