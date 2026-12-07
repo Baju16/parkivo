@@ -44,6 +44,10 @@ services:
 
   parking-session-service:
     build: ./services/parking-session-service
+    # zatrzymany Redis: odpowiedź DNS w ~1 s zamiast ~8 s, żeby BYPASS zdążył przed limitem bramki (5 s)
+    dns_opt:
+      - timeout:1
+      - attempts:1
     expose:
       - "8103"
     environment:
