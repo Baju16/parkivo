@@ -76,10 +76,13 @@ def test_create_and_read_reservation_through_gateway(gateway, free_space):
     assert reservation["user_id"] == payload["user_id"]
     assert reservation["status"] == "ACTIVE"
 
-    fetched = gateway.get(f"/api/reservations/{reservation['id']}")
-    assert fetched.status_code == 200
-    assert fetched.headers["X-Gateway"] == "lab4"
-    assert fetched.json() == reservation
+    path = f"/api/reservations/{reservation['id']}"
+    for expected_cache in ("MISS", "HIT"):
+        fetched = gateway.get(path)
+        assert fetched.status_code == 200
+        assert fetched.headers["X-Gateway"] == "lab4"
+        assert fetched.headers["X-Cache"] == expected_cache
+        assert fetched.json() == reservation
 
     listing = gateway.get("/api/reservations")
     assert listing.status_code == 200

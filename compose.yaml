@@ -101,6 +101,10 @@ services:
 
   parking-service:
     build: ./services/parking-service
+    # zatrzymany Redis: odpowiedź DNS w ~1 s zamiast ~8 s, żeby BYPASS zdążył przed limitem bramki (5 s)
+    dns_opt:
+      - timeout:1
+      - attempts:1
     expose:
       - "8101"
     environment:
@@ -131,10 +135,17 @@ services:
 
   reservation-service:
     build: ./services/reservation-service
+    # zatrzymany Redis: odpowiedź DNS w ~1 s zamiast ~8 s, żeby BYPASS zdążył przed limitem bramki (5 s)
+    dns_opt:
+      - timeout:1
+      - attempts:1
     expose:
       - "8102"
     environment:
       DATABASE_URL: sqlite:////data/reservations.db
+      REDIS_URL: redis://redis:6379/0
+      CACHE_PREFIX: ${RESERVATION_CACHE_PREFIX:-parkivo:lab6:reservation-service}
+      CACHE_TTL_SECONDS: "60"
       RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/%2F
       EUREKA_SERVER_URL: http://eureka:8761
       SERVICE_NAME: RESERVATION-SERVICE
@@ -145,6 +156,8 @@ services:
       - reservation_data:/data
     depends_on:
       eureka:
+        condition: service_healthy
+      redis:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy

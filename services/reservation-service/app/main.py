@@ -4,11 +4,12 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from urllib.error import HTTPError, URLError
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
 from py_eureka_client.eureka_client import EurekaClient
 from pydantic import BaseModel, Field
 
 from app import db_models  # noqa: F401  rejestruje tabele w Base.metadata
+from app.cache import JsonCache, make_redis
 from app.database import Base, make_database
 from app.messaging import BrokerUnavailableError, RabbitEventBroker
 from app.repository import ReservationRepository
@@ -27,7 +28,12 @@ class Reservation(ReservationCreate):
     status: str = "ACTIVE"
 
 
-def create_app(eureka_client: EurekaClient | None = None, event_broker=None, database_url=None) -> FastAPI:
+def create_app(
+    eureka_client: EurekaClient | None = None,
+    event_broker=None,
+    database_url=None,
+    redis_client=None,
+) -> FastAPI:
     # Klient tylko się tworzy; połączenie z Eureką nawiązuje dopiero start() w lifespan.
     client = eureka_client if eureka_client is not None else EurekaClient(
         eureka_server=os.getenv("EUREKA_SERVER_URL", "http://127.0.0.1:8761"),
@@ -47,9 +53,19 @@ def create_app(eureka_client: EurekaClient | None = None, event_broker=None, dat
         engine, sessions = make_database(
             database_url or os.getenv("DATABASE_URL", "sqlite:///./reservations.db")
         )
+        cache_client = None
         try:
+            cache_client = redis_client if redis_client is not None else make_redis(
+                os.getenv("REDIS_URL", "redis://localhost:6379/0")
+            )
             Base.metadata.create_all(engine)
             app.state.repository = ReservationRepository(sessions)
+            app.state.cache = JsonCache(
+                cache_client,
+                prefix=os.environ["CACHE_PREFIX"],
+                ttl=int(os.getenv("CACHE_TTL_SECONDS", "60")),
+                resource_name="reservation",
+            )
             app.state.eureka_client = client
             app.state.event_broker = broker
             try:
@@ -58,7 +74,11 @@ def create_app(eureka_client: EurekaClient | None = None, event_broker=None, dat
             finally:
                 await client.stop()
         finally:
-            engine.dispose()
+            try:
+                if cache_client is not None:
+                    cache_client.close()
+            finally:
+                engine.dispose()
 
     app = FastAPI(title="Reservation Service", version="0.1.0", lifespan=lifespan)
 
@@ -105,17 +125,29 @@ def create_app(eureka_client: EurekaClient | None = None, event_broker=None, dat
         except BrokerUnavailableError as exc:
             # bez zdarzenia Parking Service nie zablokuje miejsca, więc cofamy zapis
             repository.delete(reservation.id)
+            # wpis mógł nie powstać, ale usunięcie chroni przed odczytem cofniętej rezerwacji
+            request.app.state.cache.delete(reservation.id)
             raise HTTPException(
                 status_code=503, detail="Message broker is unavailable"
             ) from exc
         return reservation
 
     @app.get("/reservations/{reservation_id}", response_model=Reservation)
-    def get_reservation(reservation_id: int, request: Request):
+    def get_reservation(reservation_id: int, request: Request, response: Response):
+        cache = request.app.state.cache
+        cached, source = cache.get(reservation_id)
+        if cached is not None:
+            response.headers["X-Cache"] = source
+            return cached
         try:
-            return request.app.state.repository.get(reservation_id)
+            result = request.app.state.repository.get(reservation_id)
         except LookupError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+        payload = Reservation.model_validate(result).model_dump(mode="json")
+        if source != "BYPASS" and not cache.put(reservation_id, payload):
+            source = "BYPASS"
+        response.headers["X-Cache"] = source
+        return payload
 
     @app.get("/reservations", response_model=list[Reservation])
     def list_reservations(request: Request):
