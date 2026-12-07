@@ -13,13 +13,14 @@ Główny cel: pokazać jeden proces biznesowy realizowany przez współpracując
 6. [Parking Service — LAB2 (baza i cache)](#parking-lab2)
 7. [Parking Service i Reservation Service — LAB3](#reservation-lab3)
 8. [Parking Service i Reservation Service — LAB4](#reservation-lab4)
-9. [Stos technologiczny i struktura repozytorium](#struktura)
-10. [Parking Session Service — LAB1](#session-lab1)
-11. [Parking Session Service — LAB2](#session-lab2)
-12. [Parking Session Service i Billing Service — LAB3](#billing-lab3)
-13. [Bramka API dla sesji i wyceny — LAB4](#gateway-lab4)
-14. [Zdarzenie potwierdzenia płatności — LAB5](#payment-lab5)
-15. [Konteneryzacja sesji i płatności — LAB6](#containers-lab6)
+9. [Parking Service i Reservation Service — LAB5](#reservation-lab5)
+10. [Stos technologiczny i struktura repozytorium](#struktura)
+11. [Parking Session Service — LAB1](#session-lab1)
+12. [Parking Session Service — LAB2](#session-lab2)
+13. [Parking Session Service i Billing Service — LAB3](#billing-lab3)
+14. [Bramka API dla sesji i wyceny — LAB4](#gateway-lab4)
+15. [Zdarzenie potwierdzenia płatności — LAB5](#payment-lab5)
+16. [Konteneryzacja sesji i płatności — LAB6](#containers-lab6)
 
 ---
 
@@ -410,7 +411,7 @@ Błędy:
 
 ## 5. Implementacja LAB1
 
-Ta sekcja opisuje wersję LAB1 usługi **Parking Service** (FastAPI). Dokumentacja LAB1 usługi **Parking Session Service** znajduje się w sekcji 10.
+Ta sekcja opisuje wersję LAB1 usługi **Parking Service** (FastAPI). Dokumentacja LAB1 usługi **Parking Session Service** znajduje się w sekcji 11.
 
 ### Uruchomienie
 
@@ -1126,7 +1127,7 @@ async def lifespan(app: FastAPI):
 
 ## 8. Parking Service i Reservation Service — LAB4
 
-W LAB4 obie usługi z LAB3 są dostępne przez **wspólną bramkę** Spring Cloud Gateway na porcie 8080. Bramka jest jedna dla pary autorów (zgodnie z instrukcją: „Wspólna bramka API Gateway (:8080) kierująca ruch zewnętrzny do usług obu autorów”): trasy `session` i `billing` opisano w [sekcji 13](#gateway-lab4), a ta sekcja opisuje dodane trasy `parking` i `reservations`. Bramka nie zawiera logiki biznesowej ani dostępu do baz — przekazuje żądania do usług odnalezionych w Eurece po nazwie logicznej (`lb://`).
+W LAB4 obie usługi z LAB3 są dostępne przez **wspólną bramkę** Spring Cloud Gateway na porcie 8080. Bramka jest jedna dla pary autorów (zgodnie z instrukcją: „Wspólna bramka API Gateway (:8080) kierująca ruch zewnętrzny do usług obu autorów”): trasy `session` i `billing` opisano w [sekcji 14](#gateway-lab4), a ta sekcja opisuje dodane trasy `parking` i `reservations`. Bramka nie zawiera logiki biznesowej ani dostępu do baz — przekazuje żądania do usług odnalezionych w Eurece po nazwie logicznej (`lb://`).
 
 ```mermaid
 flowchart LR
@@ -1286,9 +1287,182 @@ Ograniczenia tych prób: usługi zatrzymano wymuszenie, więc nie sprawdzano zac
 
 Autor tej części (Parking Service, Reservation Service i ich trasy w bramce): Dawid Bajek — projekt tras, konfiguracja w `application.yml`, testy integracyjne, eksperymenty awarii i dokumentacja. Bramkę (kod i konfigurację tras `session` i `billing`) przygotował Krzysztof Dąbrowski; wspólną konfigurację weryfikowano w parze. Przy konfiguracji tras, napisaniu testów i dokumentacji korzystano z Claude Code (model Claude Sonnet 5.5); wyniki zweryfikowano przez uruchomienie pytest i wykonanie rzeczywistych żądań HTTP do działającej bramki.
 
+<a id="reservation-lab5"></a>
+
+## 9. Parking Service i Reservation Service — LAB5
+
+W LAB5 Reservation Service powiadamia Parking Service o nowej rezerwacji **asynchronicznie, przez RabbitMQ**. Po utworzeniu rezerwacji publikuje trwałe zdarzenie `ReservationCreated`, a Parking Service odbiera je i ustawia miejsce na `RESERVED`. Wcześniej (LAB3) Reservation Service tylko sprawdzał, czy miejsce jest wolne, ale nie zmieniał jego statusu — zdarzenie uzupełnia ten brak. Synchroniczne sprawdzenie miejsca przez Eurekę zostaje: bez niego nie wiadomo, czy miejsce istnieje i jest wolne w chwili rezerwacji.
+
+### Kontrakt zdarzenia
+
+| Element kontraktu | Przyjęta wartość |
+|---|---|
+| Producent | Reservation Service, `POST /reservations` (przez bramkę `POST /api/reservations`) |
+| Konsument | Parking Service, `POST /spaces/consume-events` (przez bramkę `POST /api/spaces/consume-events`) |
+| Typ zdarzenia | `ReservationCreated` |
+| Exchange | `parkivo.events`, typ `topic`, `durable=True` (ten sam co w przepływie płatności z [sekcji 15](#payment-lab5)) |
+| Routing key | `reservation.created` |
+| Kolejka | `parking.reservation-events`, `durable=True` |
+| Binding | `parkivo.events` → `parking.reservation-events` dla klucza `reservation.created` |
+| Format i trwałość | JSON, `content_type=application/json`, `delivery_mode=2`, `message_id=event_id` |
+| Potwierdzenie odbioru | `auto_ack=False`; ACK po przetworzeniu, NACK z `requeue=True` przy błędzie infrastruktury |
+
+```json
+{
+  "event_id": "evt-cb4660cf83a140d1a17c59f904dbd5e1",
+  "event_type": "ReservationCreated",
+  "reservation_id": 1,
+  "space_id": 1,
+  "user_id": "jan",
+  "occurred_at": "2026-12-07T19:05:54.083310+00:00"
+}
+```
+
+| Pole | Znaczenie |
+|---|---|
+| `event_id` | unikatowy identyfikator zdarzenia (`evt-` + UUID4); konsument rozpoznaje po nim duplikaty |
+| `event_type` | typ zdarzenia; konsument przetwarza tylko `ReservationCreated` |
+| `reservation_id` | identyfikator rezerwacji w Reservation Service |
+| `space_id` | miejsce, którego dotyczy rezerwacja — jedyne pole, z którego korzysta Parking Service |
+| `user_id` | rezerwujący |
+| `occurred_at` | czas zdarzenia w UTC, ISO 8601 |
+
+### Decyzje projektowe
+
+1. **Publikacja dopiero po sukcesie.** Kolejność w `POST /reservations`: walidacja (`422`) → synchroniczne sprawdzenie miejsca (`404`, `409`, `502`, `503`) → zapis rezerwacji → publikacja. Każde odrzucenie kończy żądanie przed publikacją, więc odrzucone żądanie nie wysyła wiadomości.
+2. **Broker niedostępny → `503` i cofnięcie zapisu.** Gdy publikacja się nie uda (`BrokerUnavailableError`), rezerwacja jest usuwana i klient dostaje `503` `Message broker is unavailable`. Nie zostaje rezerwacja, o której Parking Service nigdy się nie dowie.
+3. **Jedna transakcja w konsumencie.** `apply_reservation_event` w jednej transakcji SQLite sprawdza, czy `event_id` jest już w tabeli `processed_events`, zmienia status miejsca regułą przejść z LAB1 i zapisuje `event_id`. Klucz główny `processed_events` wyklucza podwójne zastosowanie zdarzenia (idempotentność przy dostarczeniu „co najmniej raz”).
+4. **Cache unieważniany po commicie.** Po zapisie konsument wykonuje `cache.delete(space_id)`, także przy duplikacie — poprzednia próba mogła zmienić bazę, ale nie usunąć wpisu. Gdy Redis nie usunie wpisu, handler zgłasza błąd, wiadomość wraca do kolejki (NACK), a ponowienie kończy unieważnienie.
+5. **Zdarzenia niewykonalne są potwierdzane, a nie zwracane do kolejki.** Gdy reguła nie pozwala zarezerwować miejsca (np. jest `OCCUPIED` albo już `RESERVED`) lub miejsce nie istnieje, zdarzenie jest zapisywane z wynikiem `rejected` i potwierdzane. Zdarzenie bez `event_id`, z innym typem albo złym `space_id` jest pomijane (`ignored`) i potwierdzane. Zwrot takich wiadomości do kolejki powodowałby ich nieskończone krążenie. Konsument czyta tylko potrzebne pola, pozostałe ignoruje (tolerant reader).
+6. **Kolejka i binding tworzone przy starcie i przed odbiorem.** Parking Service deklaruje je w `lifespan`, więc zdarzenia nie przepadają przed pierwszym odbiorem. Brak brokera przy starcie nie blokuje usługi (ostrzeżenie w logu).
+7. **Odbiór wyzwalany endpointem.** Wiadomości czekają w trwałej kolejce, dopóki ktoś nie wywoła `POST /spaces/consume-events`. Endpoint zwraca liczbę pobranych wiadomości oraz liczniki `applied`, `rejected`, `duplicate`, `ignored`.
+
+**Komunikacja synchroniczna a asynchroniczna.** Sprawdzenie miejsca (`GET /spaces/{id}`) jest synchroniczne: Reservation Service czeka na odpowiedź i bez Parking Service nie utworzy rezerwacji (`503`). Zdarzenie jest asynchroniczne: Reservation Service nie czeka na Parking Service, a wiadomość czeka w kolejce, nawet gdy konsument nie działa.
+
+**Saga: choreografia, nie orkiestracja.** Nie ma usługi sterującej całym procesem. Reservation Service ogłasza fakt (rezerwacja utworzona), a Parking Service sam decyduje, jak na niego zareagować. W orkiestracji osobny koordynator wywoływałby kolejne kroki i pamiętał stan procesu.
+
+### Architektura
+
+```mermaid
+flowchart LR
+    C[Klient] --> G[API Gateway · 8080]
+    G --> R[Reservation Service · 8102]
+    G --> P[Parking Service · 8101]
+    R -->|GET /spaces/id synchronicznie| P
+    R -->|publikacja reservation.created| X[Exchange · parkivo.events]
+    X -->|binding reservation.created| Q[(Kolejka · parking.reservation-events)]
+    Q -->|odbiór wyzwalany endpointem| P
+    P --> D[(SQLite · miejsca i processed_events)]
+    P --> H[(Redis · 6379)]
+    G -. rejestr .-> E[Eureka · 8761]
+    R -. rejestracja i odkrywanie .-> E
+    P -. rejestracja .-> E
+```
+
+### Uruchomienie
+
+Polecenia dla PowerShella, z głównego katalogu projektu. Docker Desktop musi działać.
+
+1. RabbitMQ (AMQP `5672`, panel `http://127.0.0.1:15672`, `guest`/`guest`), Redis i Eureka:
+
+   ```powershell
+   docker run -d --name lab5-rabbitmq -p 5672:5672 -p 15672:15672 rabbitmq:3.13-management-alpine
+   docker start lab2-redis
+   docker compose up -d eureka
+   docker exec lab5-rabbitmq rabbitmq-diagnostics -q ping
+   ```
+
+   Przy kolejnych uruchomieniach zamiast `docker run` wystarczy `docker start lab5-rabbitmq`. Usługa `rabbitmq` z `compose.yaml` nie publikuje portu `5672` na komputerze, dlatego usługi uruchamiane lokalnie korzystają z osobnego kontenera.
+
+2. Zależności (w tym `pika`) w `.venv`:
+
+   ```powershell
+   .venv\Scripts\python.exe -m pip install -r services/parking-service/requirements.txt -r services/reservation-service/requirements.txt
+   ```
+
+3. Parking Service, Reservation Service i bramka — jak w [sekcji 8](#reservation-lab4). Adres brokera ma wartość domyślną `amqp://guest:guest@127.0.0.1:5672/%2F`; inny podaje się zmienną `RABBITMQ_URL` przed uruchomieniem usługi.
+
+4. Odbiór zdarzeń: `curl.exe -i -X POST http://127.0.0.1:8080/api/spaces/consume-events`.
+
+Stan kolejki na bieżąco (panel `15672` pokazuje liczniki z kilkusekundowym opóźnieniem):
+
+```powershell
+docker exec lab5-rabbitmq rabbitmqctl list_queues name messages_ready messages_unacknowledged
+```
+
+Zatrzymanie: `Ctrl+C` w terminalach usług i bramki, potem `docker stop lab5-rabbitmq`.
+
+### Weryfikacja przepływu przez bramkę
+
+Wykonano 07.12.2026 na nowym miejscu (`id=19`), przy działającej bramce, Eurece, Redisie i RabbitMQ.
+
+| Krok | Żądanie | Wynik |
+|---|---|---|
+| Odczyt | dwa razy `GET /api/spaces/19` | `200`, `X-Gateway: lab4`, `X-Cache: MISS`, potem `HIT`, status `FREE` |
+| Publikacja | `POST /api/reservations` z `{"space_id": 19, "user_id": "jan"}` | `201`; wiadomość trafia do kolejki (`Ready=1` potwierdzone `rabbitmqctl` w powtórzonym przebiegu) |
+| Przed odbiorem | `GET /api/spaces/19` | nadal `FREE` (`HIT`) — zdarzenie czeka w kolejce |
+| Odbiór | `POST /api/spaces/consume-events` | `200`, `consumed_messages: 1`, `applied: 1`; kolejka pusta |
+| Po odbiorze | dwa razy `GET /api/spaces/19` | status `RESERVED`, `X-Cache: MISS` (cache unieważniony), potem `HIT` |
+| Druga rezerwacja | `POST /api/reservations` dla tego samego miejsca | `409`, `Space not available`; brak nowej wiadomości |
+
+### Eksperymenty awarii
+
+Wykonano 07.12.2026 skryptem, który zapisał każdą odpowiedź i stan kolejki z `rabbitmqctl`. Każdy eksperyment korzystał z nowego parkingu i miejsca. Parking Service zatrzymano wymuszenie (`taskkill /T /F`), RabbitMQ przez `docker stop`.
+
+| Stan i żądanie | Wynik | Wniosek |
+|---|---|---|
+| 1. Utworzono rezerwację (`201`, kolejka `Ready=1`), potem zatrzymano Parking Service na 10 s. W tym czasie kolejna rezerwacja tego samego miejsca. Następnie uruchomiono Parking Service i wywołano odbiór. | Podczas przestoju kolejka stale `Ready=1`. Nowa rezerwacja: `503` `Parking Service is unavailable`. Po wznowieniu: `/health` po 2 s, odbiór `consumed_messages: 1`, `applied: 1`, kolejka `Ready=0`, miejsce `RESERVED`. | Zdarzenie przetrwało przestój konsumenta w trwałej kolejce i zostało przetworzone po wznowieniu. Wywołanie synchroniczne z LAB3 w tym samym czasie zawodzi — to różnica między komunikacją synchroniczną a asynchroniczną. |
+| 2. Dwukrotnie opublikowano to samo zdarzenie (ten sam `event_id`) przez API panelu RabbitMQ, potem odbiór. | Obie publikacje `routed: true`, kolejka `Ready=2`. Odbiór: `consumed_messages: 2`, `unique_events_processed: 1`, `applied: 1`, `duplicate: 1`; kolejka `Ready=0`. | Duplikat został potwierdzony, ale nie zmienił stanu drugi raz. |
+| 3. Trzy odrzucone żądania przez bramkę: brak `user_id`, nieistniejące miejsce, miejsce `OCCUPIED`. | `422`, `404` (`Space not found`), `409` (`Space not available`). Kolejka przed i po: `Ready=0`. | Odrzucone żądania nie publikują zdarzeń. |
+| 4. Zatrzymano RabbitMQ. Rezerwacja, lista rezerwacji, odbiór, odczyt miejsca. Następnie uruchomiono RabbitMQ i powtórzono. | Rezerwacja: `503` `Message broker is unavailable`, rezerwacja nie trafiła na listę (licznik `id` przeskoczył). Odbiór: `503` `Event processing is temporarily unavailable`. Odczyt miejsca i lista: `200`. Po starcie brokera (`ping` po 3 s, odbiór działa po 6 s): rezerwacja `201`, `Ready=1`, odbiór `applied: 1`, miejsce `RESERVED`. | Awaria brokera daje kontrolowane `503` tylko w operacjach, które go potrzebują; odczyty działają dalej. Po powrocie brokera przepływ działa bez restartu usług. |
+
+W eksperymencie 4 pierwszy odczyt nowego miejsca zwrócił `X-Cache: HIT`, bo chwilę wcześniej Reservation Service odczytał to miejsce synchronicznie (`GET /spaces/{id}`) przy próbie rezerwacji, a ten odczyt zapisał je do cache.
+
+### Testy
+
+Testy jednostkowe używają `InMemoryEventBroker` (bez Dockera i sieci), tak jak `MemoryRedis` i `FakeEurekaClient`. W Parking Service fixture w `conftest.py` podmienia domyślny broker na atrapę, więc żaden test nie łączy się z prawdziwym RabbitMQ.
+
+```powershell
+cd services\parking-service; ..\..\.venv\Scripts\python.exe -m pytest -q; cd ..\..
+cd services\reservation-service; ..\..\.venv\Scripts\python.exe -m pytest -q; cd ..\..
+```
+
+| Zestaw | Wynik |
+|---|---:|
+| Parking Service (LAB1–LAB5) | 36/36 |
+| Reservation Service (LAB3–LAB5) | 16/16 |
+
+| Test | Co wykazuje |
+|---|---|
+| `test_event_reserves_space_and_invalidates_cache` (Parking) | publikacja → odbiór → status `RESERVED`, cache unieważniony (`MISS`, potem `HIT`) |
+| `test_duplicate_event_changes_state_only_once` (Parking) | ponowione zdarzenie z tym samym `event_id` nie zmienia stanu drugi raz |
+| `test_event_violating_rule_is_acknowledged_without_change` (Parking) | zdarzenie dla miejsca `OCCUPIED`: `rejected`, stan bez zmian, wiadomość nie wraca do kolejki |
+| `test_event_for_missing_space_is_rejected`, `test_malformed_event_is_ignored` (Parking) | nieistniejące miejsce i niepełne zdarzenie są potwierdzane bez zmiany stanu |
+| `test_broker_down_is_503_and_data_unchanged` (Parking) | broker niedostępny: `503`, dane bez zmian, zdarzenie czeka do powrotu brokera |
+| `test_cache_failure_requeues_event_and_retry_finishes` (Parking) | awaria Redisa: NACK, ponowienie kończy unieważnienie cache |
+| `test_created_reservation_publishes_event`, `test_each_reservation_gets_its_own_event_id` (Reservation) | udana rezerwacja publikuje zdarzenie ze wszystkimi polami kontraktu i unikatowym `event_id` |
+| `test_rejected_request_publishes_nothing` (Reservation, 3 przypadki) | `404`, `409`, `422` nie publikują zdarzenia i nie zapisują rezerwacji |
+| `test_broker_down_is_503_and_reservation_not_kept` (Reservation) | broker niedostępny: `503`, rezerwacja cofnięta, brak publikacji |
+
+### Ograniczenia
+
+- **Spójność ostateczna.** Między publikacją a odbiorem miejsce nadal ma status `FREE`, więc w tym oknie da się utworzyć drugą rezerwację tego samego miejsca. Drugie zdarzenie zostanie wtedy odrzucone przez konsumenta (`rejected`), ale rezerwacja w Reservation Service pozostanie `ACTIVE` — brak zdarzenia zwrotnego ani kompensacji.
+- **Brak Transactional Outbox.** Rezerwacja jest zapisywana w pamięci, a zdarzenie publikowane osobno. Awaria procesu między zapisem a publikacją może zgubić zdarzenie; rozwiązaniem produkcyjnym byłby wzorzec outbox (poza zakresem LAB5).
+- **Odbiór na żądanie.** Wiadomości są pobierane tylko po wywołaniu endpointu, nie przez stałego konsumenta w tle.
+- **Rezerwacje w pamięci procesu.** Po restarcie Reservation Service lista rezerwacji znika, a zdarzenia już przetworzone przez Parking Service zostają.
+
+### Źródła techniczne i wkład autorów
+
+| Źródło i wersja użyta w projekcie | Zastosowanie | Weryfikacja |
+|---|---|---|
+| [RabbitMQ — AMQP 0-9-1 Model Explained](https://www.rabbitmq.com/tutorials/amqp-concepts), RabbitMQ 3.13.7 | Exchange typu `topic`, kolejka i binding: producent publikuje do `parkivo.events`, a nie bezpośrednio do kolejki; trwała kolejka i wiadomości `delivery_mode=2` | API panelu pokazało binding `parkivo.events` → `parking.reservation-events` dla `reservation.created`; zdarzenie przetrwało przestój konsumenta (eksperyment 1) |
+| [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms), pika 1.5.1 | Ręczne potwierdzanie: `basic_get` z `auto_ack=False`, `basic_ack` po przetworzeniu, `basic_nack` z `requeue=True` przy błędzie; dostarczenie „co najmniej raz” wymaga idempotentnego konsumenta | Test `test_cache_failure_requeues_event_and_retry_finishes` (zdarzenie wraca do kolejki); eksperyment 2 (duplikat potwierdzony bez drugiej zmiany stanu) |
+
+Autor tej części (Parking Service i Reservation Service): Dawid Bajek — projekt kontraktu zdarzenia, producent i konsument, testy, eksperymenty i dokumentacja. Moduł `messaging.py` (`RabbitEventBroker`, `InMemoryEventBroker`) przejęto z przepływu płatności w [sekcji 15](#payment-lab5) bez zmian. Przy implementacji producenta i konsumenta, testach i dokumentacji korzystano z Claude Code (model Claude Sonnet 5.5); wyniki zweryfikowano przez uruchomienie pytest, żądania HTTP przez bramkę i odczyt stanu kolejki w RabbitMQ.
+
 <a id="struktura"></a>
 
-## 9. Stos technologiczny i struktura repozytorium
+## 10. Stos technologiczny i struktura repozytorium
 
 | Element | Technologia |
 |---------|-------------|
@@ -1319,7 +1493,7 @@ parkivo/
 
 <a id="session-lab1"></a>
 
-## 10. Parking Session Service — LAB1
+## 11. Parking Session Service — LAB1
 
 Usługa Parkivo rejestruje wjazdy i wyjazdy pojazdów. Zapisuje czas postoju i pilnuje, aby jedno miejsce miało najwyżej jedną aktywną sesję. Implementacja LAB1 korzysta z FastAPI i magazynu w pamięci procesu.
 
@@ -1535,7 +1709,7 @@ W pracy wykorzystano asystenta AI do objaśniania FastAPI i pytest, proponowania
 
 <a id="session-lab2"></a>
 
-## 11. Parking Session Service — LAB2 (baza i cache)
+## 12. Parking Session Service — LAB2 (baza i cache)
 
 W LAB1 sesje przechowywano w pamięci aplikacji. W LAB2 przeniesiono je do SQLite, aby po restarcie można było odczytać czas wjazdu i zakończyć rozpoczęty postój. Do odczytu szczegółów sesji zastosowano Redis.
 
@@ -1667,7 +1841,7 @@ Czas życia kopii ustawiono argumentem `ex` w `set()`. W teście dwa odczyty ses
 
 <a id="billing-lab3"></a>
 
-## 12. Parking Session Service i Billing Service — LAB3
+## 13. Parking Session Service i Billing Service — LAB3
 
 W LAB3 dodano wycenę zakończonego postoju. Billing pobiera czasy wjazdu i wyjazdu przez HTTP. Adres instancji Parking Session Service jest ustalany na podstawie nazwy z rejestru Eureka. Trwałość sesji i cache opisano w [sekcji LAB2](#session-lab2).
 
@@ -1793,7 +1967,7 @@ W próbie z lokalnym rejestrem Eureka utworzono sesję o ID `0`. Uzyskano nastę
 
 <a id="gateway-lab4"></a>
 
-## 13. Bramka API dla sesji i wyceny — LAB4
+## 14. Bramka API dla sesji i wyceny — LAB4
 
 Przez port 8080 udostępniono rozpoczęcie i zakończenie postoju, odczyt sesji oraz wycenę. Bramka pobiera adresy instancji z Eureki (`fetch-registry: true`). Jej własna rejestracja oraz automatyczne tworzenie tras są wyłączone. Przy wycenie Billing nadal pobiera sesję po nazwie usługi, zgodnie z LAB3.
 
@@ -1887,7 +2061,7 @@ Krzysztof Dąbrowski odpowiada za integrację sesji i wyceny z bramką. Przy dop
 
 <a id="payment-lab5"></a>
 
-## 14. Zdarzenie potwierdzenia płatności — LAB5
+## 15. Zdarzenie potwierdzenia płatności — LAB5
 
 ### Projekt przepływu i kontrakt zdarzenia
 
@@ -2062,7 +2236,7 @@ Adapter pochodzi z lab5-support. Przygotowanie integracji usług sesji i płatno
 
 <a id="containers-lab6"></a>
 
-## 15. Konteneryzacja sesji i płatności — LAB6
+## 16. Konteneryzacja sesji i płatności — LAB6
 
 ### Zakres i przygotowane pliki
 
