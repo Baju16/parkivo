@@ -332,6 +332,8 @@ Testy integracyjne przez bramkę (przy uruchomionym `docker compose up -d`; inny
 .venv\Scripts\python.exe -m pytest tests/integration -q
 ```
 
+Testy uruchamia się dopiero, gdy trasy odpowiadają `200` (np. `curl.exe -i http://127.0.0.1:8080/api/reservations` i `/api/sessions`). Usługi i bramka korzystają z lokalnej kopii rejestru Eureki odświeżanej co kilkadziesiąt sekund, więc tuż po starcie wywołanie innej usługi może się jeszcze nie udać. W jednym z sześciu czystych uruchomień (07.12.2026) 3 testy nie przeszły zaraz po starcie, a pięć kolejnych dało 11/11; jeżeli test zawiedzie tuż po starcie, należy go powtórzyć po kilkudziesięciu sekundach.
+
 **Zatrzymanie:**
 
 ```powershell
