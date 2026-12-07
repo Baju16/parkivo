@@ -1,3 +1,5 @@
+import asyncio
+import logging
 import os
 from contextlib import asynccontextmanager
 
@@ -11,11 +13,17 @@ from sqlalchemy.exc import SQLAlchemyError
 from app import db_models  # noqa: F401  rejestruje tabele w Base.metadata
 from app.cache import JsonCache, make_redis
 from app.database import Base, make_database
+from app.messaging import BrokerUnavailableError, RabbitEventBroker
 from app.models import ParkingLot, ParkingLotCreate, ParkingSpace, SpaceCreate, SpaceStatus, SpaceType, StatusUpdate
 from app.repository import ParkingRepository
 
+logger = logging.getLogger(__name__)
 
-def create_app(database_url=None, redis_client=None, eureka_client=None) -> FastAPI:
+RESERVATION_QUEUE = "parking.reservation-events"
+RESERVATION_ROUTING_KEY = "reservation.created"
+
+
+def create_app(database_url=None, redis_client=None, eureka_client=None, event_broker=None) -> FastAPI:
     # Klient tylko się tworzy; połączenie z Eureką nawiązuje dopiero start() w lifespan.
     client = eureka_client if eureka_client is not None else EurekaClient(
         eureka_server=os.getenv("EUREKA_SERVER_URL", "http://127.0.0.1:8761"),
@@ -26,6 +34,7 @@ def create_app(database_url=None, redis_client=None, eureka_client=None) -> Fast
         instance_port=int(os.getenv("SERVICE_PORT", "8101")),
         strict_service_error_policy=False,
     )
+    broker = event_broker if event_broker is not None else RabbitEventBroker()
 
     @asynccontextmanager
     async def storage_lifespan(app: FastAPI):
@@ -61,6 +70,12 @@ def create_app(database_url=None, redis_client=None, eureka_client=None) -> Fast
         # baza i cache -> start klienta Eureka -> żądania -> stop klienta -> zamknięcie zasobów
         async with storage_lifespan(app):
             app.state.eureka_client = client
+            app.state.event_broker = broker
+            # kolejka i binding od startu, żeby zdarzenia nie przepadały przed pierwszym odbiorem
+            try:
+                await asyncio.to_thread(broker.bind_queue, RESERVATION_QUEUE, RESERVATION_ROUTING_KEY)
+            except BrokerUnavailableError:
+                logger.warning("RabbitMQ niedostępny przy starcie; kolejka zostanie utworzona przy odbiorze")
             try:
                 await client.start()
                 yield
@@ -170,6 +185,44 @@ def create_app(database_url=None, redis_client=None, eureka_client=None) -> Fast
         # unieważnienie dopiero po commicie w bazie
         request.app.state.cache.delete(space_id)
         return updated
+
+    @app.post("/spaces/consume-events")
+    def consume_reservation_events(request: Request):
+        repository = request.app.state.repository
+        cache = request.app.state.cache
+        counts = {"applied": 0, "rejected": 0, "duplicate": 0, "ignored": 0}
+
+        def handle_event(event):
+            # czytamy tylko potrzebne pola; nieznane zdarzenie potwierdzamy i pomijamy
+            if not isinstance(event, dict) or event.get("event_type") != "ReservationCreated":
+                counts["ignored"] += 1
+                return
+            event_id = event.get("event_id")
+            space_id = event.get("space_id")
+            if not isinstance(event_id, str) or not event_id or type(space_id) is not int:
+                counts["ignored"] += 1
+                return
+            outcome = repository.apply_reservation_event(event_id, space_id)
+            counts[outcome] += 1
+            # po commicie; przy duplikacie też, bo poprzednia próba mogła nie usunąć wpisu
+            if outcome != "rejected" and not cache.delete(space_id):
+                # wyjątek -> NACK z requeue, a ponowienie dokończy unieważnienie
+                raise RedisError("Cache invalidation failed")
+
+        broker = request.app.state.event_broker
+        try:
+            broker.bind_queue(RESERVATION_QUEUE, RESERVATION_ROUTING_KEY)
+            consumed = broker.consume_available(RESERVATION_QUEUE, handle_event)
+        except (BrokerUnavailableError, RedisError) as exc:
+            raise HTTPException(
+                status_code=503, detail="Event processing is temporarily unavailable"
+            ) from exc
+
+        return {
+            "consumed_messages": consumed,
+            "unique_events_processed": counts["applied"] + counts["rejected"],
+            **counts,
+        }
 
     return app
 

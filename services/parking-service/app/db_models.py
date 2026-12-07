@@ -21,3 +21,13 @@ class ParkingSpaceRow(Base):
     number: Mapped[str] = mapped_column(String(10))
     type: Mapped[str] = mapped_column(String(20))
     status: Mapped[str] = mapped_column(String(20))
+
+
+class ProcessedEventRow(Base):
+    """Zdarzenia już obsłużone przez konsumenta; klucz główny chroni przed duplikatem."""
+
+    __tablename__ = "processed_events"
+
+    event_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    space_id: Mapped[int] = mapped_column()
+    outcome: Mapped[str] = mapped_column(String(20))

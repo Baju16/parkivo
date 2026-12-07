@@ -1,7 +1,7 @@
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from app.db_models import ParkingLotRow, ParkingSpaceRow
+from app.db_models import ParkingLotRow, ParkingSpaceRow, ProcessedEventRow
 from app.models import ParkingLotCreate, SpaceCreate, SpaceStatus, SpaceType
 
 ALLOWED_TRANSITIONS = {
@@ -135,6 +135,32 @@ class ParkingRepository:
             row.status = new_status.value
             db.flush()
             return space_payload(row)
+
+    def apply_reservation_event(self, event_id: str, space_id: int) -> str:
+        """Idempotentne zastosowanie ReservationCreated: applied, rejected albo duplicate.
+
+        Zmiana statusu i zapis event_id są w jednej transakcji. Zdarzenie, którego
+        reguła przejść nie dopuszcza (albo miejsca nie ma), też jest zapisywane,
+        żeby nie wracało do kolejki bez końca.
+        """
+        try:
+            with self.sessions.begin() as db:
+                if db.get(ProcessedEventRow, event_id) is not None:
+                    return "duplicate"
+                row = db.get(ParkingSpaceRow, space_id)
+                if row is not None and SpaceStatus.RESERVED in ALLOWED_TRANSITIONS[SpaceStatus(row.status)]:
+                    row.status = SpaceStatus.RESERVED.value
+                    outcome = "applied"
+                else:
+                    outcome = "rejected"
+                db.add(ProcessedEventRow(event_id=event_id, space_id=space_id, outcome=outcome))
+            return outcome
+        except IntegrityError:
+            # równoległe przetworzenie tego samego zdarzenia
+            with self.sessions() as db:
+                if db.get(ProcessedEventRow, event_id) is not None:
+                    return "duplicate"
+            raise
 
     def seed_if_empty(self) -> None:
         """Dane początkowe tylko do pustej bazy — restart nie nadpisuje zmian."""
