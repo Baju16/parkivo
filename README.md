@@ -24,7 +24,7 @@ Projekt wykonano w parze. Każdy autor odpowiada za dwie mikrousługi domenowe.
 | Autor | Nr albumu | Mikrousługa | Odpowiedzialność | Własne dane | Endpointy (bez prefiksu bramki) |
 |---|---|---|---|---|---|
 | Dawid Bajek | 131402 | **Parking Service** (`services/parking-service`, `:8101`) | Rejestr parkingów i miejsc, typy i statusy miejsc, reguła przejść statusów, cache odczytu miejsca, konsument zdarzeń rezerwacji | SQLite `app.db`: `parking_lots`, `parking_spaces`, `processed_events` | `GET/POST /parking-lots`, `GET /parking-lots/{id}`, `GET/POST /parking-lots/{id}/spaces`, `GET /spaces/{id}`, `PATCH /spaces/{id}/status`, `POST /spaces/consume-events` |
-| Dawid Bajek | 131402 | **Reservation Service** (`services/reservation-service`, `:8102`) | Rezerwacje miejsc: sprawdzenie miejsca w Parking Service, publikacja zdarzenia `ReservationCreated` | SQLite `reservations.db`: `reservations` | `POST /reservations`, `GET /reservations`, `GET /reservations/{id}` |
+| Dawid Bajek | 131402 | **Reservation Service** (`services/reservation-service`, `:8102`) | Rezerwacje miejsc: sprawdzenie miejsca w Parking Service, publikacja zdarzenia `ReservationCreated`, cache odczytu rezerwacji | SQLite `reservations.db`: `reservations` | `POST /reservations`, `GET /reservations`, `GET /reservations/{id}` |
 | Krzysztof Dąbrowski | 131421 | **Parking Session Service** (`services/parking-session-service`, `:8103`) | Sesje postoju: wjazd, wyjazd, czas postoju, jedna aktywna sesja na miejsce, cache odczytu sesji, konsument zdarzeń płatności | SQLite `sessions.db`: `parking_sessions`, `processed_events` | `POST/GET /sessions`, `GET /sessions/{id}`, `POST /sessions/{id}/end`, `POST /sessions/consume-events` |
 | Krzysztof Dąbrowski | 131421 | **Billing Service** (`services/billing-service`, `:8104`) | Wycena postoju na podstawie czasów z usługi sesji, płatności, publikacja zdarzenia `PaymentCompleted` | SQLite `billing.db`: `payments` | `GET /billing/quote/{session_id}`, `POST /billing/payments/{session_id}` |
 
@@ -110,6 +110,7 @@ flowchart LR
         X -->|parking.reservation-events| P
         X -->|parking-session.payment-events| S
         P --> C[(redis · 6379)]
+        R --> C
         S --> C
         G -. pobranie rejestru .-> E[eureka · 8761]
         P -. rejestracja .-> E
@@ -130,7 +131,7 @@ flowchart LR
 | `redis` | `redis:7-alpine`, bez zapisu na dysk | `6379` | — | — | — |
 | `rabbitmq` | `rabbitmq:3.13-management-alpine` | `5672` | `127.0.0.1:15672` (panel) | `RABBITMQ_DEFAULT_USER/PASS=guest` | `rabbitmq_data` |
 | `parking-service` | `./services/parking-service` | `8101` | — | `DATABASE_URL=sqlite:////data/app.db`, `REDIS_URL=redis://redis:6379/0`, `CACHE_PREFIX`, `RABBITMQ_URL`, `EUREKA_SERVER_URL=http://eureka:8761`, `INSTANCE_HOST/IP=parking-service` | `parking_data:/data` |
-| `reservation-service` | `./services/reservation-service` | `8102` | — | `DATABASE_URL=sqlite:////data/reservations.db`, `RABBITMQ_URL`, `EUREKA_SERVER_URL`, `INSTANCE_HOST/IP=reservation-service` | `reservation_data:/data` |
+| `reservation-service` | `./services/reservation-service` | `8102` | — | `DATABASE_URL=sqlite:////data/reservations.db`, `REDIS_URL`, `CACHE_PREFIX`, `RABBITMQ_URL`, `EUREKA_SERVER_URL`, `INSTANCE_HOST/IP=reservation-service` | `reservation_data:/data` |
 | `parking-session-service` | `./services/parking-session-service` | `8103` | — | `DATABASE_URL=sqlite:////data/sessions.db`, `REDIS_URL`, `CACHE_PREFIX`, `RABBITMQ_URL`, `EUREKA_SERVER_URL`, `INSTANCE_HOST/IP=parking-session-service` | `session_data:/data` |
 | `billing-service` | `./services/billing-service` | `8104` | — | `DATABASE_URL=sqlite:////data/billing.db`, `RABBITMQ_URL`, `EUREKA_SERVER_URL`, `INSTANCE_HOST/IP=billing-service` | `billing_data:/data` |
 | `api-gateway` | `./gateway` (Maven → JRE) | `8080` | `127.0.0.1:8080` | `SERVER_ADDRESS=0.0.0.0`, `GATEWAY_EUREKA_URL=http://eureka:8761/eureka/` | — |
@@ -167,7 +168,7 @@ Endpointy `/health`, `/ready`, `/docs` i `/openapi.json` pozostają wewnątrz us
 | `PATCH /api/spaces/{id}/status` | 200 | 404, 409, 422 | zmiana statusu regułą przejść, unieważnienie cache |
 | `POST /api/spaces/consume-events` | 200 | 503 | odbiór zdarzeń rezerwacji |
 | `POST /api/reservations` | 201 | 404, 409, 422, 502, 503 | rezerwacja wolnego miejsca + publikacja zdarzenia |
-| `GET /api/reservations`, `GET /api/reservations/{id}` | 200 | 404 | rezerwacje |
+| `GET /api/reservations`, `GET /api/reservations/{id}` | 200 (+ `X-Cache` dla `/{id}`) | 404 | rezerwacje |
 | `POST /api/sessions` | 201 | 409, 422 | rozpoczęcie postoju |
 | `GET /api/sessions`, `GET /api/sessions/{id}` | 200 (+ `X-Cache`) | 404, 422 | sesje |
 | `POST /api/sessions/{id}/end` | 200 | 404, 409, 422 | zakończenie postoju, unieważnienie cache |
@@ -192,7 +193,7 @@ POST /api/reservations
 
 **Wywołania między usługami.** Reservation Service → Parking Service (`GET /spaces/{id}`, limit 2 s) i Billing Service → Parking Session Service (`GET /sessions/{id}`, limit 3 s) odbywają się przez `do_service()` z `py-eureka-client`, po nazwie logicznej, bez bramki. Odpowiedź `404` zależności jest mapowana na `404`, inne błędy HTTP na `502`, brak połączenia lub przekroczenie limitu na `503`. Limity są krótsze niż `response-timeout` bramki (5 s), więc klient dostaje kontrolowany komunikat usługi, a nie przerwane połączenie.
 
-**Cache Redis (cache-aside).** Parking Service buforuje `GET /spaces/{id}`, a Parking Session Service `GET /sessions/{id}`: klucz `<CACHE_PREFIX>:<zasób>:<id>`, TTL 60 s, wartość to JSON odpowiedzi. Nagłówek `X-Cache` przyjmuje `MISS` (odczyt z bazy i zapis do cache), `HIT` (z cache) albo `BYPASS` (Redis niedostępny — odpowiedź z bazy). Każdy zapis zmieniający zasób usuwa klucz **po** commicie w bazie. Awaria Redisa nie blokuje odczytów ani zapisów.
+**Cache Redis (cache-aside).** Parking Service buforuje `GET /spaces/{id}`, Reservation Service `GET /reservations/{id}`, a Parking Session Service `GET /sessions/{id}`: klucz `<CACHE_PREFIX>:<zasób>:<id>`, TTL 60 s, wartość to JSON odpowiedzi. Nagłówek `X-Cache` przyjmuje `MISS` (odczyt z bazy i zapis do cache), `HIT` (z cache) albo `BYPASS` (Redis niedostępny — odpowiedź z bazy). Każdy zapis zmieniający zasób usuwa klucz **po** commicie w bazie. Awaria Redisa nie blokuje odczytów ani zapisów. W kontenerach zatrzymany Redis oznacza nierozwiązywalną nazwę `redis`, a domyślna odpowiedź DNS Dockera trwała ok. 8 s — dłużej niż limit bramki (5 s), co dawało `504`. Dlatego Parking Service i Reservation Service mają w `compose.yaml` `dns_opt` (`timeout:1`, `attempts:1`), dzięki czemu odpowiadają `200` z `X-Cache: BYPASS` w ok. 1 s.
 
 **Diagram 2 — sekwencja synchroniczna (odczyt miejsca i rezerwacja):**
 
@@ -378,18 +379,18 @@ parkivo.events → parking.reservation-events      (reservation.created)
 | Zestaw | Wynik |
 |---|---:|
 | Parking Service — jednostkowe | 36/36 |
-| Reservation Service — jednostkowe | 19/19 |
+| Reservation Service — jednostkowe | 22/22 |
 | Parking Session Service — jednostkowe | 17/17 |
 | Billing Service — jednostkowe | 10/10 |
 | Integracyjne przez bramkę w kontenerach (`tests/integration`) | 11/11 |
-| **Razem** | **93/93** |
+| **Razem** | **96/96** |
 
 **Eksperymenty:**
 
 | Eksperyment | Wynik | Szczegóły |
 |---|---|---|
 | Trwałość po `down`/`up` | Parking `LAB6-…` i miejsce `RESERVED` przetrwały `docker compose down` i `up -d`; sesja zachowała `is_paid=true`, płatność `event_id` i `published_at`. Rezerwacja (`id=1`) przetrwała `down`/`up` oraz `docker compose restart reservation-service` (wolumen `parkivo_reservation_data`). Pierwszy odczyt po starcie `X-Cache: MISS`. | historia: sekcje 10 i 17; rezerwacje: próba z 07.12.2026 |
-| Cache `MISS` → `HIT`, awaria Redisa | Dwa odczyty dają `MISS`, potem `HIT`; `PATCH` unieważnia wpis (`MISS` z nowym statusem). Przy niedostępnym Redisie odczyt `200` z `X-Cache: BYPASS`, zapis zatwierdzony w bazie. | historia: sekcje 6, 13 |
+| Cache `MISS` → `HIT`, awaria Redisa | Dwa odczyty dają `MISS`, potem `HIT`; `PATCH` unieważnia wpis (`MISS` z nowym statusem). Przy niedostępnym Redisie odczyt `200` z `X-Cache: BYPASS`, zapis zatwierdzony w bazie. W kontenerach (07.12.2026, `docker compose stop redis`): `GET /api/reservations/{id}` i `GET /api/spaces/1` przez bramkę — `200`, `BYPASS`, ok. 1 s; rezerwacja: klucz `…:reservation:{id}` z TTL 60 s, `MISS` → `HIT`, po starcie Redisa znowu `MISS`. | historia: sekcje 6, 13 |
 | Usługa zależna zatrzymana → `503` | Zatrzymany Parking Service: `POST /api/reservations` daje `503` `Parking Service is unavailable`, a lista rezerwacji działa. Zatrzymana usługa sesji: wycena `503`. | historia: sekcje 8, 9, 15 |
 | `404` trasy a `404` zasobu | `GET /not-a-route` — `404` w formacie WebFlux bez `X-Gateway`; `GET /api/spaces/999999999` — `404` `{"detail": "Space 999999999 not found"}` z `X-Gateway: lab4`. | historia: sekcja 8 |
 | Zatrzymana usługa przy działającej bramce | Po wymuszonym zatrzymaniu bramka zwracała `500` bez `X-Gateway` (nieaktualny wpis w kopii rejestru); po ponownym starcie usługi trasa działała po 3 s bez restartu bramki. Zatrzymana bramka — odmowa połączenia, porty usług działają. | historia: sekcja 8 |
