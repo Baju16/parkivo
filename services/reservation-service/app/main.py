@@ -1,13 +1,18 @@
 import itertools
 import os
+import uuid
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from urllib.error import HTTPError, URLError
 
 from fastapi import FastAPI, HTTPException, Request
 from py_eureka_client.eureka_client import EurekaClient
 from pydantic import BaseModel, Field
 
+from app.messaging import BrokerUnavailableError, RabbitEventBroker
+
 PARKING_SERVICE = "PARKING-SERVICE"
+ROUTING_KEY = "reservation.created"
 
 
 class ReservationCreate(BaseModel):
@@ -20,7 +25,7 @@ class Reservation(ReservationCreate):
     status: str = "ACTIVE"
 
 
-def create_app(eureka_client: EurekaClient | None = None) -> FastAPI:
+def create_app(eureka_client: EurekaClient | None = None, event_broker=None) -> FastAPI:
     # Klient tylko się tworzy; połączenie z Eureką nawiązuje dopiero start() w lifespan.
     client = eureka_client if eureka_client is not None else EurekaClient(
         eureka_server=os.getenv("EUREKA_SERVER_URL", "http://127.0.0.1:8761"),
@@ -32,12 +37,15 @@ def create_app(eureka_client: EurekaClient | None = None) -> FastAPI:
         strict_service_error_policy=False,
     )
 
+    broker = event_broker if event_broker is not None else RabbitEventBroker()
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         # własne dane tej usługi; nie dotykają bazy Parking Service
         app.state.reservations = {}
         app.state.ids = itertools.count(1)
         app.state.eureka_client = client
+        app.state.event_broker = broker
         try:
             await client.start()
             yield
@@ -75,6 +83,23 @@ def create_app(eureka_client: EurekaClient | None = None) -> FastAPI:
 
         reservation = Reservation(id=next(request.app.state.ids), **data.model_dump())
         request.app.state.reservations[reservation.id] = reservation
+
+        event = {
+            "event_id": f"evt-{uuid.uuid4().hex}",
+            "event_type": "ReservationCreated",
+            "reservation_id": reservation.id,
+            "space_id": reservation.space_id,
+            "user_id": reservation.user_id,
+            "occurred_at": datetime.now(timezone.utc).isoformat(),
+        }
+        try:
+            request.app.state.event_broker.publish(ROUTING_KEY, event)
+        except BrokerUnavailableError as exc:
+            # bez zdarzenia Parking Service nie zablokuje miejsca, więc cofamy zapis
+            del request.app.state.reservations[reservation.id]
+            raise HTTPException(
+                status_code=503, detail="Message broker is unavailable"
+            ) from exc
         return reservation
 
     @app.get("/reservations/{reservation_id}", response_model=Reservation)
