@@ -336,6 +336,16 @@ Testy integracyjne przez bramkę (przy uruchomionym `docker compose up -d`; inny
 
 Testy uruchamia się dopiero, gdy trasy odpowiadają `200` (np. `curl.exe -i http://127.0.0.1:8080/api/reservations` i `/api/sessions`). Usługi i bramka korzystają z lokalnej kopii rejestru Eureki odświeżanej co kilkadziesiąt sekund, więc tuż po starcie wywołanie innej usługi może się jeszcze nie udać. W jednym z sześciu czystych uruchomień (07.12.2026) 3 testy nie przeszły zaraz po starcie, a pięć kolejnych dało 11/11; jeżeli test zawiedzie tuż po starcie, należy go powtórzyć po kilkudziesięciu sekundach.
 
+**macOS i Linux.** Polecenia `docker compose` są takie same. Obrazy działają także na procesorach Apple (`arm64`): obrazy bazowe mają wersje `arm64`, a paczki z `requirements.lock` są dostępne dla obu architektur (budowanie obrazów Parking Service i Reservation Service dla `linux/arm64` sprawdzono 07.12.2026 w emulacji). Środowisko testowe i testy w powłoce `bash`/`zsh`:
+
+```bash
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r tests/requirements.txt -r services/parking-service/requirements.txt -r services/reservation-service/requirements.txt -r services/parking-session-service/requirements.txt -r services/billing-service/requirements.txt
+for s in parking-service reservation-service parking-session-service billing-service; do (cd services/$s && ../../.venv/bin/python -m pytest -q); done
+.venv/bin/python -m pytest tests/integration -q
+curl -i -X POST http://127.0.0.1:8080/api/reservations -H "Content-Type: application/json" -d '{"space_id": 1, "user_id": "jan"}'
+```
+
 **Zatrzymanie:**
 
 ```powershell
