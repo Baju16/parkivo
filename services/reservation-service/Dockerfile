@@ -10,8 +10,10 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app/ ./app/
 
-# rezerwacje są w pamięci procesu, więc usługa nie potrzebuje katalogu na dane
-RUN adduser --disabled-password --gecos "" appuser
+# SQLite zapisuje bazę i pliki journal w /data (nazwany wolumen w compose)
+RUN adduser --disabled-password --gecos "" appuser \
+    && mkdir -p /data \
+    && chown appuser:appuser /data
 
 USER appuser
 

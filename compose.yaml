@@ -134,12 +134,15 @@ services:
     expose:
       - "8102"
     environment:
+      DATABASE_URL: sqlite:////data/reservations.db
       RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/%2F
       EUREKA_SERVER_URL: http://eureka:8761
       SERVICE_NAME: RESERVATION-SERVICE
       SERVICE_PORT: "8102"
       INSTANCE_HOST: reservation-service
       INSTANCE_IP: reservation-service
+    volumes:
+      - reservation_data:/data
     depends_on:
       eureka:
         condition: service_healthy
@@ -180,6 +183,7 @@ services:
 
 volumes:
   parking_data:
+  reservation_data:
   session_data:
   billing_data:
   rabbitmq_data:

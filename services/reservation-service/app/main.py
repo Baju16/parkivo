@@ -1,4 +1,3 @@
-import itertools
 import os
 import uuid
 from contextlib import asynccontextmanager
@@ -9,7 +8,10 @@ from fastapi import FastAPI, HTTPException, Request
 from py_eureka_client.eureka_client import EurekaClient
 from pydantic import BaseModel, Field
 
+from app import db_models  # noqa: F401  rejestruje tabele w Base.metadata
+from app.database import Base, make_database
 from app.messaging import BrokerUnavailableError, RabbitEventBroker
+from app.repository import ReservationRepository
 
 PARKING_SERVICE = "PARKING-SERVICE"
 ROUTING_KEY = "reservation.created"
@@ -25,7 +27,7 @@ class Reservation(ReservationCreate):
     status: str = "ACTIVE"
 
 
-def create_app(eureka_client: EurekaClient | None = None, event_broker=None) -> FastAPI:
+def create_app(eureka_client: EurekaClient | None = None, event_broker=None, database_url=None) -> FastAPI:
     # Klient tylko się tworzy; połączenie z Eureką nawiązuje dopiero start() w lifespan.
     client = eureka_client if eureka_client is not None else EurekaClient(
         eureka_server=os.getenv("EUREKA_SERVER_URL", "http://127.0.0.1:8761"),
@@ -41,16 +43,22 @@ def create_app(eureka_client: EurekaClient | None = None, event_broker=None) -> 
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        # własne dane tej usługi; nie dotykają bazy Parking Service
-        app.state.reservations = {}
-        app.state.ids = itertools.count(1)
-        app.state.eureka_client = client
-        app.state.event_broker = broker
+        # własna baza tej usługi; nie dotyka bazy Parking Service
+        engine, sessions = make_database(
+            database_url or os.getenv("DATABASE_URL", "sqlite:///./reservations.db")
+        )
         try:
-            await client.start()
-            yield
+            Base.metadata.create_all(engine)
+            app.state.repository = ReservationRepository(sessions)
+            app.state.eureka_client = client
+            app.state.event_broker = broker
+            try:
+                await client.start()
+                yield
+            finally:
+                await client.stop()
         finally:
-            await client.stop()
+            engine.dispose()
 
     app = FastAPI(title="Reservation Service", version="0.1.0", lifespan=lifespan)
 
@@ -81,8 +89,8 @@ def create_app(eureka_client: EurekaClient | None = None, event_broker=None) -> 
         if space.get("status") != "FREE":
             raise HTTPException(status_code=409, detail="Space not available")
 
-        reservation = Reservation(id=next(request.app.state.ids), **data.model_dump())
-        request.app.state.reservations[reservation.id] = reservation
+        repository = request.app.state.repository
+        reservation = Reservation(**repository.create(data.space_id, data.user_id))
 
         event = {
             "event_id": f"evt-{uuid.uuid4().hex}",
@@ -96,7 +104,7 @@ def create_app(eureka_client: EurekaClient | None = None, event_broker=None) -> 
             request.app.state.event_broker.publish(ROUTING_KEY, event)
         except BrokerUnavailableError as exc:
             # bez zdarzenia Parking Service nie zablokuje miejsca, więc cofamy zapis
-            del request.app.state.reservations[reservation.id]
+            repository.delete(reservation.id)
             raise HTTPException(
                 status_code=503, detail="Message broker is unavailable"
             ) from exc
@@ -104,14 +112,14 @@ def create_app(eureka_client: EurekaClient | None = None, event_broker=None) -> 
 
     @app.get("/reservations/{reservation_id}", response_model=Reservation)
     def get_reservation(reservation_id: int, request: Request):
-        reservation = request.app.state.reservations.get(reservation_id)
-        if reservation is None:
-            raise HTTPException(status_code=404, detail=f"Reservation {reservation_id} not found")
-        return reservation
+        try:
+            return request.app.state.repository.get(reservation_id)
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.get("/reservations", response_model=list[Reservation])
     def list_reservations(request: Request):
-        return list(request.app.state.reservations.values())
+        return request.app.state.repository.list()
 
     return app
 

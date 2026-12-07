@@ -6,6 +6,14 @@ from app.messaging import InMemoryEventBroker
 from tests.fakes import FakeEurekaClient
 
 
+@pytest.fixture(autouse=True)
+def isolated_database(tmp_path, monkeypatch):
+    # każdy test ma własną bazę SQLite, także gdy wywołuje create_app() bez argumentów
+    url = "sqlite:///" + (tmp_path / "reservations.db").as_posix()
+    monkeypatch.setenv("DATABASE_URL", url)
+    return url
+
+
 @pytest.fixture
 def fake():
     return FakeEurekaClient()
