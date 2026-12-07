@@ -14,13 +14,14 @@ Główny cel: pokazać jeden proces biznesowy realizowany przez współpracując
 7. [Parking Service i Reservation Service — LAB3](#reservation-lab3)
 8. [Parking Service i Reservation Service — LAB4](#reservation-lab4)
 9. [Parking Service i Reservation Service — LAB5](#reservation-lab5)
-10. [Stos technologiczny i struktura repozytorium](#struktura)
-11. [Parking Session Service — LAB1](#session-lab1)
-12. [Parking Session Service — LAB2](#session-lab2)
-13. [Parking Session Service i Billing Service — LAB3](#billing-lab3)
-14. [Bramka API dla sesji i wyceny — LAB4](#gateway-lab4)
-15. [Zdarzenie potwierdzenia płatności — LAB5](#payment-lab5)
-16. [Konteneryzacja sesji i płatności — LAB6](#containers-lab6)
+10. [Parking Service i Reservation Service — LAB6](#reservation-lab6)
+11. [Stos technologiczny i struktura repozytorium](#struktura)
+12. [Parking Session Service — LAB1](#session-lab1)
+13. [Parking Session Service — LAB2](#session-lab2)
+14. [Parking Session Service i Billing Service — LAB3](#billing-lab3)
+15. [Bramka API dla sesji i wyceny — LAB4](#gateway-lab4)
+16. [Zdarzenie potwierdzenia płatności — LAB5](#payment-lab5)
+17. [Konteneryzacja sesji i płatności — LAB6](#containers-lab6)
 
 ---
 
@@ -411,7 +412,7 @@ Błędy:
 
 ## 5. Implementacja LAB1
 
-Ta sekcja opisuje wersję LAB1 usługi **Parking Service** (FastAPI). Dokumentacja LAB1 usługi **Parking Session Service** znajduje się w sekcji 11.
+Ta sekcja opisuje wersję LAB1 usługi **Parking Service** (FastAPI). Dokumentacja LAB1 usługi **Parking Session Service** znajduje się w sekcji 12.
 
 ### Uruchomienie
 
@@ -1127,7 +1128,7 @@ async def lifespan(app: FastAPI):
 
 ## 8. Parking Service i Reservation Service — LAB4
 
-W LAB4 obie usługi z LAB3 są dostępne przez **wspólną bramkę** Spring Cloud Gateway na porcie 8080. Bramka jest jedna dla pary autorów (zgodnie z instrukcją: „Wspólna bramka API Gateway (:8080) kierująca ruch zewnętrzny do usług obu autorów”): trasy `session` i `billing` opisano w [sekcji 14](#gateway-lab4), a ta sekcja opisuje dodane trasy `parking` i `reservations`. Bramka nie zawiera logiki biznesowej ani dostępu do baz — przekazuje żądania do usług odnalezionych w Eurece po nazwie logicznej (`lb://`).
+W LAB4 obie usługi z LAB3 są dostępne przez **wspólną bramkę** Spring Cloud Gateway na porcie 8080. Bramka jest jedna dla pary autorów (zgodnie z instrukcją: „Wspólna bramka API Gateway (:8080) kierująca ruch zewnętrzny do usług obu autorów”): trasy `session` i `billing` opisano w [sekcji 15](#gateway-lab4), a ta sekcja opisuje dodane trasy `parking` i `reservations`. Bramka nie zawiera logiki biznesowej ani dostępu do baz — przekazuje żądania do usług odnalezionych w Eurece po nazwie logicznej (`lb://`).
 
 ```mermaid
 flowchart LR
@@ -1300,7 +1301,7 @@ W LAB5 Reservation Service powiadamia Parking Service o nowej rezerwacji **async
 | Producent | Reservation Service, `POST /reservations` (przez bramkę `POST /api/reservations`) |
 | Konsument | Parking Service, `POST /spaces/consume-events` (przez bramkę `POST /api/spaces/consume-events`) |
 | Typ zdarzenia | `ReservationCreated` |
-| Exchange | `parkivo.events`, typ `topic`, `durable=True` (ten sam co w przepływie płatności z [sekcji 15](#payment-lab5)) |
+| Exchange | `parkivo.events`, typ `topic`, `durable=True` (ten sam co w przepływie płatności z [sekcji 16](#payment-lab5)) |
 | Routing key | `reservation.created` |
 | Kolejka | `parking.reservation-events`, `durable=True` |
 | Binding | `parkivo.events` → `parking.reservation-events` dla klucza `reservation.created` |
@@ -1458,11 +1459,134 @@ cd services\reservation-service; ..\..\.venv\Scripts\python.exe -m pytest -q; cd
 | [RabbitMQ — AMQP 0-9-1 Model Explained](https://www.rabbitmq.com/tutorials/amqp-concepts), RabbitMQ 3.13.7 | Exchange typu `topic`, kolejka i binding: producent publikuje do `parkivo.events`, a nie bezpośrednio do kolejki; trwała kolejka i wiadomości `delivery_mode=2` | API panelu pokazało binding `parkivo.events` → `parking.reservation-events` dla `reservation.created`; zdarzenie przetrwało przestój konsumenta (eksperyment 1) |
 | [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms), pika 1.5.1 | Ręczne potwierdzanie: `basic_get` z `auto_ack=False`, `basic_ack` po przetworzeniu, `basic_nack` z `requeue=True` przy błędzie; dostarczenie „co najmniej raz” wymaga idempotentnego konsumenta | Test `test_cache_failure_requeues_event_and_retry_finishes` (zdarzenie wraca do kolejki); eksperyment 2 (duplikat potwierdzony bez drugiej zmiany stanu) |
 
-Autor tej części (Parking Service i Reservation Service): Dawid Bajek — projekt kontraktu zdarzenia, producent i konsument, testy, eksperymenty i dokumentacja. Moduł `messaging.py` (`RabbitEventBroker`, `InMemoryEventBroker`) przejęto z przepływu płatności w [sekcji 15](#payment-lab5) bez zmian. Przy implementacji producenta i konsumenta, testach i dokumentacji korzystano z Claude Code (model Claude Sonnet 5.5); wyniki zweryfikowano przez uruchomienie pytest, żądania HTTP przez bramkę i odczyt stanu kolejki w RabbitMQ.
+Autor tej części (Parking Service i Reservation Service): Dawid Bajek — projekt kontraktu zdarzenia, producent i konsument, testy, eksperymenty i dokumentacja. Moduł `messaging.py` (`RabbitEventBroker`, `InMemoryEventBroker`) przejęto z przepływu płatności w [sekcji 16](#payment-lab5) bez zmian. Przy implementacji producenta i konsumenta, testach i dokumentacji korzystano z Claude Code (model Claude Sonnet 5.5); wyniki zweryfikowano przez uruchomienie pytest, żądania HTTP przez bramkę i odczyt stanu kolejki w RabbitMQ.
+
+<a id="reservation-lab6"></a>
+
+## 10. Parking Service i Reservation Service — LAB6
+
+W LAB6 cały system startuje w kontenerach z jednego pliku [compose.yaml](compose.yaml) poleceniem `docker compose up --build -d`, bez ręcznego uruchamiania Uvicorna i Mavena. Plik jest wspólny dla pary: infrastrukturę (`eureka`, `redis`, `rabbitmq`), usługi sesji i płatności oraz bramkę przygotowano w [sekcji 17](#containers-lab6), a ta sekcja opisuje dodanie **Parking Service** i **Reservation Service**. Logika domenowa, reguły i kontrakty API z LAB1–LAB5 się nie zmieniły.
+
+```mermaid
+flowchart LR
+    K[Klient na hoście] -->|127.0.0.1:8080| G[api-gateway · 8080]
+    subgraph sieć Compose parkivo_default
+        G --> P[parking-service · 8101]
+        G --> R[reservation-service · 8102]
+        R -->|HTTP parking-service:8101| P
+        R -->|AMQP publikacja| Q[rabbitmq · 5672]
+        Q -->|AMQP odbiór i ACK| P
+        P --> C[(redis · 6379)]
+        P --> V[(wolumen parking_data · /data/app.db)]
+        G -. pobranie rejestru .-> E[eureka · 8761]
+        P -. rejestracja parking-service .-> E
+        R -. rejestracja reservation-service .-> E
+    end
+```
+
+Na hoście opublikowane są tylko `127.0.0.1:8080` (bramka) oraz panele diagnostyczne `127.0.0.1:8761` (Eureka) i `127.0.0.1:15672` (RabbitMQ). Porty usług, Redisa i AMQP są dostępne wyłącznie w sieci Compose (`expose`).
+
+### Usługi, porty, zmienne i wolumeny
+
+| Usługa | Obraz | Port w sieci | Port na hoście | Kluczowe zmienne | Wolumen | Zależności (`service_healthy`) |
+|---|---|---|---|---|---|---|
+| `parking-service` | `./services/parking-service` | `8101` (`expose`) | brak | `DATABASE_URL=sqlite:////data/app.db`, `REDIS_URL=redis://redis:6379/0`, `CACHE_PREFIX`, `RABBITMQ_URL=amqp://guest:guest@rabbitmq:5672/%2F`, `EUREKA_SERVER_URL=http://eureka:8761`, `INSTANCE_HOST`/`INSTANCE_IP=parking-service` | `parking_data:/data` | `eureka`, `redis`, `rabbitmq` |
+| `reservation-service` | `./services/reservation-service` | `8102` (`expose`) | brak | `RABBITMQ_URL`, `EUREKA_SERVER_URL=http://eureka:8761`, `INSTANCE_HOST`/`INSTANCE_IP=reservation-service` | brak (rezerwacje w pamięci) | `eureka`, `rabbitmq`, `parking-service` |
+| `api-gateway` | `./gateway` | `8080` | `127.0.0.1:8080` | `SERVER_ADDRESS=0.0.0.0`, `GATEWAY_EUREKA_URL=http://eureka:8761/eureka/` | brak | dodatkowo `parking-service`, `reservation-service` |
+
+Obie usługi mają `healthcheck` wywołujący `/health` przez `python -c "import urllib.request; ..."`, bo obraz `python:3.12-slim` nie zawiera `curl`. Dzięki `depends_on` z `condition: service_healthy` Reservation Service startuje po Parking Service, a bramka po wszystkich usługach domenowych.
+
+**Adresacja w sieci kontenerów.** Wewnątrz kontenera `127.0.0.1` oznacza ten sam kontener, dlatego wszystkie adresy używają nazw usług z Compose (`eureka`, `redis`, `rabbitmq`), Uvicorn nasłuchuje na `0.0.0.0`, a do Eureki trafia nazwa usługi (`INSTANCE_HOST=parking-service`), a nie `localhost`. Panel Eureki pokazuje `PARKING-SERVICE=parking-service:8101` i `RESERVATION-SERVICE=reservation-service:8102`, więc bramka i Reservation Service łączą się pod te nazwy.
+
+### Dockerfile i .dockerignore
+
+[Parking Service](services/parking-service/Dockerfile) i [Reservation Service](services/reservation-service/Dockerfile) mają po jednym etapie na bazie `python:3.12-slim`:
+
+1. Najpierw `requirements.txt` i `pip install --no-cache-dir`, potem `COPY app/` — zmiana kodu nie unieważnia warstwy z zależnościami.
+2. Użytkownik bez uprawnień administratora (`appuser`). W Parking Service katalog `/data` jest tworzony i oddany temu użytkownikowi, bo SQLite zapisuje tam bazę i pliki journal; Reservation Service nie zapisuje plików.
+3. `CMD` uruchamia Uvicorna z `--host 0.0.0.0` i portem równym `SERVICE_PORT` (`8101`, `8102`).
+
+`.dockerignore` wyklucza `.venv/`, `__pycache__/`, `.pytest_cache/`, `.git/`, `.env`, pliki `*.db` (lokalna baza `app.db` z wcześniejszych etapów nie trafia do obrazu) oraz `tests/`. Bramka i Eureka korzystają z wieloetapowych obrazów (Maven → JRE) przygotowanych w [sekcji 17](#containers-lab6).
+
+### Uruchomienie i zatrzymanie
+
+Z głównego katalogu projektu, przy działającym Docker Desktop. Wcześniej trzeba zatrzymać procesy z LAB3–LAB5 nasłuchujące na `8080`, `8101`, `8102` oraz kontener `lab5-rabbitmq` (zajmuje `15672`).
+
+```powershell
+docker compose up --build -d                   # budowanie obrazów i start całego systemu
+docker compose ps                              # wszystkie kontenery Up (healthy)
+docker compose logs --tail=30 parking-service  # logi jednej usługi
+curl.exe -i http://127.0.0.1:8080/api/parking-lots
+docker compose down                            # zatrzymanie, dane na wolumenach zostają
+docker compose down -v                         # zatrzymanie i usunięcie wolumenów (utrata danych)
+```
+
+Pierwsze budowanie trwało ok. 3 min (Maven pobiera zależności bramki i Eureki). Po `docker compose up -d` bez zmian w kodzie system był gotowy po ok. 25 s, a trasa bramki do Parking Service odpowiadała 4 s później.
+
+### Wyniki sześciu scenariuszy
+
+Wykonano 07.12.2026 skryptem zapisującym każdą odpowiedź, na systemie uruchomionym `docker compose up --build -d`.
+
+| Scenariusz | Działanie | Wynik |
+|---|---|---|
+| 1. Start i rejestracja | `docker compose ps`, rejestr Eureki | Wszystkie 9 kontenerów `Up (healthy)`. Na hoście tylko `127.0.0.1:8080`, `127.0.0.1:8761`, `127.0.0.1:15672`; usługi, Redis i AMQP tylko w sieci (`8101/tcp`, `8102/tcp`, `6379/tcp`, `5672/tcp`). W Eurece `PARKING-SERVICE=parking-service:8101 UP` i `RESERVATION-SERVICE=reservation-service:8102 UP`. |
+| 2. Izolacja za bramką | `GET 127.0.0.1:8080/api/spaces/1`; bezpośrednio `127.0.0.1:8101`, `:8102`, `:6379`, `:5672` | Bramka: `200`, `X-Gateway: lab4`. Wszystkie porty bezpośrednie: odmowa połączenia (`curl` exit `7`). |
+| 3. Przepływ synchroniczny | Przez bramkę: nowy parking i miejsce, dwa odczyty, `PATCH` na `OCCUPIED`, odczyt, `OCCUPIED → RESERVED`, status `BROKEN`, rezerwacja zajętego miejsca | `201`, `201`; odczyty `MISS`, potem `HIT`; `PATCH` `200`, następny odczyt `MISS` z `OCCUPIED`; reguła `409` (`Niedozwolona zmiana statusu: OCCUPIED -> RESERVED`); walidacja `422`; rezerwacja `409` `Space not available` — Reservation Service odczytał miejsce z kontenera `parking-service` przez Eurekę. |
+| 4. Przepływ asynchroniczny | Rezerwacja wolnego miejsca, stan kolejki (`rabbitmqctl`), odczyt, odbiór, odczyt | Rezerwacja `201`; kolejka `parking.reservation-events` `Ready=1`; przed odbiorem miejsce `FREE` (`HIT`); odbiór `applied: 1`, kolejka `Ready=0`; potem `RESERVED` z `X-Cache: MISS`, następnie `HIT`. |
+| 5. Trwałość na wolumenie | Utworzony parking i zmienione miejsce, `docker compose down`, `docker compose up -d`, ponowne odczyty | Wolumen `parkivo_parking_data` przetrwał `down`. Po `up -d` parking `LAB6-…` i miejsce ze statusem `RESERVED` nadal są; pierwszy odczyt `X-Cache: MISS` (Redis bez zapisu na dysk startuje pusty), drugi `HIT`. Lista rezerwacji pusta — Reservation Service trzyma je w pamięci procesu. |
+| 6. Restart pojedynczego kontenera | `docker compose restart parking-service`, odczyt przez bramkę, czasy startu kontenerów, `docker compose logs --tail=8 parking-service` | Restart trwał 1 s. Odczyt w tej samej sekundzie: `500` z bramki (bez `X-Gateway`), po 2 s `200`. Zmienił się tylko czas startu `parking-service`; `reservation-service`, `api-gateway` i `eureka` działały dalej bez restartu. W logach nowy start Uvicorna na `0.0.0.0:8101` i obsłużone `GET /spaces/4` z adresu bramki w sieci Compose; w Eurece ponownie `PARKING-SERVICE=parking-service:8101 UP`. |
+
+### Testy
+
+Testy jednostkowe działają bez kontenerów (atrapy brokera, Redisa i Eureki). Testy integracyjne łączą się z bramką `127.0.0.1:8080` systemu uruchomionego w kontenerach.
+
+```powershell
+cd services\parking-service; ..\..\.venv\Scripts\python.exe -m pytest -q; cd ..\..
+cd services\reservation-service; ..\..\.venv\Scripts\python.exe -m pytest -q; cd ..\..
+docker compose up --build -d
+.venv\Scripts\python.exe -m pytest tests/integration -q
+```
+
+| Zestaw | Wynik |
+|---|---:|
+| Parking Service (jednostkowe, LAB1–LAB5) | 36/36 |
+| Reservation Service (jednostkowe, LAB3–LAB5) | 16/16 |
+| Integracja przez bramkę w kontenerach (`tests/integration`, obie pary usług) | 11/11 |
+
+Do testów integracyjnych z LAB4 dodano `test_reservation_event_reserves_space_through_gateway`: rezerwacja przez bramkę, odbiór zdarzenia i sprawdzenie, że miejsce ma status `RESERVED`, a cache został unieważniony — czyli przepływ LAB5 przez kontenery `reservation-service`, `rabbitmq` i `parking-service`.
+
+### Odpowiedniki w Kubernetes
+
+| Docker Compose | Kubernetes |
+|---|---|
+| usługa (`parking-service`) | Deployment z Podami |
+| `expose` | Service typu ClusterIP |
+| `ports` bramki | Ingress / Gateway API / LoadBalancer |
+| `environment` | ConfigMap, a hasła (`guest:guest`) w Secret |
+| wolumen `parking_data` | PersistentVolumeClaim (StatefulSet dla danych) |
+| `healthcheck` (`/health`) | livenessProbe; `/ready` z LAB2 jako readinessProbe |
+
+### Ograniczenia
+
+- RabbitMQ używa domyślnego konta `guest:guest` zapisanego w `compose.yaml`; poza laboratorium hasła powinny trafić do sekretów.
+- Rezerwacje w Reservation Service są w pamięci procesu i znikają po `down` albo `restart` (scenariusz 5).
+- Redis działa bez zapisu na dysk — po `down`/`up` cache jest pusty, co jest zamierzone, bo źródłem prawdy jest SQLite.
+- Każda usługa ma jedną instancję. Restart kontenera powoduje krótką przerwę (scenariusz 6: `500` przez ok. 2 s).
+- `healthcheck` sprawdza `/health` (proces działa), a nie `/ready` (dostępność bazy i Redisa).
+
+### Źródła techniczne i wkład autorów
+
+| Źródło i wersja użyta w projekcie | Zastosowanie | Weryfikacja |
+|---|---|---|
+| [Docker — Control startup and shutdown order in Compose](https://docs.docker.com/compose/how-tos/startup-order/), Docker Compose 2.23.0 | `healthcheck` usług i `depends_on` z `condition: service_healthy`, żeby Reservation Service startował po Parking Service, a ten po Eurece, Redisie i RabbitMQ | `docker compose up --build -d` uruchomił kontenery w tej kolejności, a wszystkie miały status `healthy` (scenariusz 1) |
+| [Docker — Persisting container data](https://docs.docker.com/get-started/docker-concepts/running-containers/persisting-container-data/), Docker Engine 24.0.6 | Nazwany wolumen `parking_data` zamontowany w `/data` i `DATABASE_URL=sqlite:////data/app.db` zamiast pliku w systemie plików kontenera | Parking i zmieniony status miejsca przetrwały `docker compose down` i `up -d` (scenariusz 5) |
+| [Docker — Dockerfile reference](https://docs.docker.com/reference/dockerfile/) | Kolejność `COPY requirements.txt` → `RUN pip install` → `COPY app/` (cache warstw), `USER appuser`, `CMD` z `--host 0.0.0.0` | Obrazy zbudowane; bramka połączyła się z usługami w sieci Compose (scenariusze 2–4) |
+
+Autor tej części (Parking Service, Reservation Service): Dawid Bajek — Dockerfile i `.dockerignore` obu usług, ich wpisy w `compose.yaml`, scenariusze, testy integracyjne i dokumentacja. Wspólny `compose.yaml`, infrastrukturę, bramkę i obrazy Eureki oraz bramki przygotował Krzysztof Dąbrowski (sekcja 17). Przy przygotowaniu plików kontenerowych, scenariuszy i dokumentacji korzystano z Claude Code (model Claude Sonnet 5.5); wyniki zweryfikowano przez uruchomienie systemu w Docker Compose, żądania HTTP przez bramkę i testy pytest.
 
 <a id="struktura"></a>
 
-## 10. Stos technologiczny i struktura repozytorium
+## 11. Stos technologiczny i struktura repozytorium
 
 | Element | Technologia |
 |---------|-------------|
@@ -1493,7 +1617,7 @@ parkivo/
 
 <a id="session-lab1"></a>
 
-## 11. Parking Session Service — LAB1
+## 12. Parking Session Service — LAB1
 
 Usługa Parkivo rejestruje wjazdy i wyjazdy pojazdów. Zapisuje czas postoju i pilnuje, aby jedno miejsce miało najwyżej jedną aktywną sesję. Implementacja LAB1 korzysta z FastAPI i magazynu w pamięci procesu.
 
@@ -1709,7 +1833,7 @@ W pracy wykorzystano asystenta AI do objaśniania FastAPI i pytest, proponowania
 
 <a id="session-lab2"></a>
 
-## 12. Parking Session Service — LAB2 (baza i cache)
+## 13. Parking Session Service — LAB2 (baza i cache)
 
 W LAB1 sesje przechowywano w pamięci aplikacji. W LAB2 przeniesiono je do SQLite, aby po restarcie można było odczytać czas wjazdu i zakończyć rozpoczęty postój. Do odczytu szczegółów sesji zastosowano Redis.
 
@@ -1841,7 +1965,7 @@ Czas życia kopii ustawiono argumentem `ex` w `set()`. W teście dwa odczyty ses
 
 <a id="billing-lab3"></a>
 
-## 13. Parking Session Service i Billing Service — LAB3
+## 14. Parking Session Service i Billing Service — LAB3
 
 W LAB3 dodano wycenę zakończonego postoju. Billing pobiera czasy wjazdu i wyjazdu przez HTTP. Adres instancji Parking Session Service jest ustalany na podstawie nazwy z rejestru Eureka. Trwałość sesji i cache opisano w [sekcji LAB2](#session-lab2).
 
@@ -1967,7 +2091,7 @@ W próbie z lokalnym rejestrem Eureka utworzono sesję o ID `0`. Uzyskano nastę
 
 <a id="gateway-lab4"></a>
 
-## 14. Bramka API dla sesji i wyceny — LAB4
+## 15. Bramka API dla sesji i wyceny — LAB4
 
 Przez port 8080 udostępniono rozpoczęcie i zakończenie postoju, odczyt sesji oraz wycenę. Bramka pobiera adresy instancji z Eureki (`fetch-registry: true`). Jej własna rejestracja oraz automatyczne tworzenie tras są wyłączone. Przy wycenie Billing nadal pobiera sesję po nazwie usługi, zgodnie z LAB3.
 
@@ -2061,7 +2185,7 @@ Krzysztof Dąbrowski odpowiada za integrację sesji i wyceny z bramką. Przy dop
 
 <a id="payment-lab5"></a>
 
-## 15. Zdarzenie potwierdzenia płatności — LAB5
+## 16. Zdarzenie potwierdzenia płatności — LAB5
 
 ### Projekt przepływu i kontrakt zdarzenia
 
@@ -2236,7 +2360,7 @@ Adapter pochodzi z lab5-support. Przygotowanie integracji usług sesji i płatno
 
 <a id="containers-lab6"></a>
 
-## 16. Konteneryzacja sesji i płatności — LAB6
+## 17. Konteneryzacja sesji i płatności — LAB6
 
 ### Zakres i przygotowane pliki
 
