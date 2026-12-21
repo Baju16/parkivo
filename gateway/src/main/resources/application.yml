@@ -27,13 +27,13 @@ spring:
             - id: billing
               uri: lb://BILLING-SERVICE
               predicates:
-                - Path=/api/billing/quote/{id},/api/billing/payments/{id}
+                - Path=/api/billing/quote/{id},/api/billing/payments/{id},/api/billing/docs,/api/billing/openapi.json
               filters:
                 - StripPrefix=1
             - id: parking
               uri: lb://PARKING-SERVICE
               predicates:
-                - Path=/api/parking-lots,/api/parking-lots/**,/api/spaces/**
+                - Path=/api/parking-lots,/api/parking-lots/**,/api/spaces/**,/api/parking/docs,/api/parking/openapi.json
               filters:
                 - StripPrefix=1
             - id: reservations

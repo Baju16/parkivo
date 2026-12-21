@@ -87,6 +87,10 @@ def create_app(database_url=None, redis_client=None, eureka_client=None, event_b
         description="Student microservice for LAB3",
         version="0.3.0",
         lifespan=lifespan,
+        root_path="/api",
+        docs_url="/parking/docs",
+        openapi_url="/parking/openapi.json",
+        redoc_url=None
     )
 
     @app.get("/health")

@@ -80,7 +80,15 @@ def create_app(
             finally:
                 engine.dispose()
 
-    app = FastAPI(title="Reservation Service", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(
+        title="Reservation Service",
+        version="0.1.0",
+        lifespan=lifespan,
+        root_path="/api",
+        docs_url="/reservations/docs",
+        openapi_url="/reservations/openapi.json",
+        redoc_url=None,
+    )
 
     @app.get("/health")
     def health() -> dict[str, str]:

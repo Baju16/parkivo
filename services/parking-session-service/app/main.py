@@ -77,7 +77,7 @@ def create_app(database_url: str | None = None, redis_client=None, eureka_client
             finally:
                 engine.dispose()
 
-    app = FastAPI(title="Parking Session Service", lifespan=lifespan)
+    app = FastAPI(title="Parking Session Service", lifespan=lifespan, root_path="/api", docs_url="/sessions/docs", openapi_url="/sessions/openapi.json", redoc_url=None)
 
     @app.get("/health")
     def health():

@@ -55,7 +55,7 @@ def create_app(eureka_client=None, event_broker=None, database_url: str | None =
         finally:
             engine.dispose()
 
-    app = FastAPI(title="Billing Service", lifespan=lifespan)
+    app = FastAPI(title="Billing Service", lifespan=lifespan, root_path="/api", docs_url="/billing/docs", openapi_url="/billing/openapi.json", redoc_url=None)
 
     @app.get("/health")
     def health():
