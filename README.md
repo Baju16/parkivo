@@ -1,6 +1,6 @@
 # Parkivo — System mikrousługowy
 
-Parkivo to backendowy system zarządzania parkingiem: rejestr parkingów i miejsc, rezerwacje, sesje postoju (wjazd i wyjazd) oraz wycena i płatności. System składa się z czterech mikrousług FastAPI, Eureki, bramki Spring Cloud Gateway, Redisa i RabbitMQ, uruchamianych razem przez Docker Compose.
+Parkivo to system zarządzania parkingiem z [panelem w przeglądarce](http://127.0.0.1:8080/). Obsługuje parkingi i miejsca, rezerwacje, wjazdy, wyjazdy, wycenę i rejestrowanie płatności. System składa się z czterech mikrousług FastAPI, Eureki, bramki Spring Cloud Gateway, Redisa i RabbitMQ, uruchamianych razem przez Docker Compose.
 
 Szczegółowy przebieg prac nad etapami LAB1–LAB6 (decyzje, kroki, zrzuty, wcześniejsze wersje instrukcji) opisano w [docs/historia-labow.md](docs/historia-labow.md).
 
@@ -297,6 +297,12 @@ docker compose ps
 ```
 
 Po chwili wszystkie kontenery mają status `Up (healthy)`. Panele: Eureka `http://127.0.0.1:8761`, RabbitMQ `http://127.0.0.1:15672` (`guest`/`guest`).
+
+**Panel Parkivo** działa pod [http://127.0.0.1:8080/](http://127.0.0.1:8080/) lub na porcie ustawionym w `GATEWAY_HOST_PORT`. Bramkę i [pliki HTML, CSS, JS oraz SVG](gateway/src/main/resources/static/) uruchamia ten sam kontener. Po edycji frontendu wystarczy przebudować bramkę poleceniem `docker compose up -d --build --no-deps api-gateway`.
+
+- Kliknij nazwę parkingu, aby wybrać lub dodać obiekt. Kafelki ze statystykami filtrują listę miejsc. Przycisk z trzema kropkami otwiera szczegóły miejsca.
+- Na karcie miejsca możesz utworzyć rezerwację lub zarejestrować wjazd. Po zakończeniu postoju otwórz **Płatności** i wybierz **Rozlicz**. Potwierdzenie zapisuje opłatę w aplikacji bez pobierania pieniędzy.
+- Po rezerwacji i płatności panel wywołuje odpowiedni endpoint `consume-events`, który przetwarza także wcześniejsze zdarzenia oczekujące w danej kolejce. Wjazd i wyjazd wymagają osobnego zapisu sesji i zmiany statusu miejsca. Przy rozbieżności aktywny postój ma pierwszeństwo w widoku zajętości. Ręczna zmiana statusu miejsca nie anuluje wpisu w usłudze rezerwacji.
 
 **Przykładowe zapytania przez bramkę:**
 
