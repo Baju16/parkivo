@@ -8,6 +8,7 @@ const icons = {
   refresh: '<path d="M20 6v5h-5m-11 7v-5h5m-5-4a8 8 0 0 1 15-1l1 3M4 13l1 3a8 8 0 0 0 15-1"/>',
   down: '<path d="m6 9 6 6 6-6"/>',
   pin: '<path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="2.7"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   plus: '<path d="M5 12h14M12 5v14"/>',
   search: '<circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/>',
   filter: '<path d="M3 7h3m4 0h11M3 17h11m4 0h3"/><circle cx="8" cy="7" r="2"/><circle cx="16" cy="17" r="2"/>',
@@ -52,6 +53,9 @@ const esc = value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt
 const options = choices => Object.entries(choices).map(([key, label]) =>
   `<option value="${key}">${esc(label)}</option>`).join('');
 const date = value => new Date(value).toLocaleString('pl-PL', { dateStyle: 'short', timeStyle: 'short' });
+const places = n => `${n} ${n === 1 ? 'miejsce' : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? 'miejsca' : 'miejsc'}`;
+const place = item => [item.address, item.city].filter(Boolean).join(', ');
+const lotDetails = item => [item.opening_hours, places(item.spaces_total)].filter(Boolean).join(' · ');
 let lots = [], spaces = [], sessions = [], reservations = [];
 let lotId = Number(localStorage.getItem('parkivo.lot'));
 let page, loading = false, saving = false, toastTimer;
@@ -107,7 +111,11 @@ async function load(reset = false, warning = '') {
     if (!lot()) lotId = lots[0]?.id;
     const current = lot();
     $('#lot').textContent = current?.name ?? 'Brak parkingów';
-    $('#address').textContent = current?.address ?? 'Dodaj pierwszy parking';
+    $('#address').textContent = current ? place(current) : 'Dodaj pierwszy parking';
+    $('#meta-row').hidden = !current;
+    $('#meta').textContent = current ? lotDetails(current) : '';
+    $('#desc').hidden = !current?.description;
+    $('#desc').textContent = current?.description ?? '';
     $('#add-label').textContent = current ? 'Dodaj miejsce' : 'Dodaj parking';
     if (current) localStorage.setItem('parkivo.lot', lotId);
     [spaces, sessions, reservations] = current ? await Promise.all([
@@ -227,7 +235,10 @@ function modal(title, content, submitLabel, save) {
     const data = Object.fromEntries(new FormData(event.target));
     for (const key of Object.keys(data)) {
       data[key] = data[key].trim();
-      if (!data[key]) {
+      if (data[key]) continue;
+      // pola oznaczone data-optional można zostawić puste; nie wysyłamy ich do API
+      if (event.target.querySelector(`[name="${key}"]`)?.hasAttribute('data-optional')) delete data[key];
+      else {
         $('#error').textContent = 'Wypełnij wszystkie pola.';
         return;
       }
@@ -254,14 +265,17 @@ function modal(title, content, submitLabel, save) {
 
 function chooseLot() {
   modal('Wybierz parking', lots.map(item => button('choose', item.id,
-    `<span>${esc(item.name)}<small>${esc(item.address)}</small></span>`, item.id === lotId ? 'check' : 'pin', 'choice')).join('') +
+    `<span>${esc(item.name)}<small>${esc(place(item))}<br>${esc(lotDetails(item))}</small></span>`, item.id === lotId ? 'check' : 'pin', 'choice')).join('') +
     button('lot', '', 'Dodaj parking', 'plus', 'primary'));
 }
 
 function addLot() {
   modal('Dodaj parking', `
     <label>Nazwa parkingu<input name="name" required maxlength="100" placeholder="np. Parking Centrum"></label>
-    <label>Adres<input name="address" required maxlength="200" placeholder="Ulica i numer"></label>`,
+    <label>Adres<input name="address" required maxlength="200" placeholder="Ulica i numer"></label>
+    <label>Miasto (opcjonalnie)<input name="city" data-optional maxlength="100" placeholder="np. Kraków"></label>
+    <label>Godziny otwarcia (opcjonalnie)<input name="opening_hours" data-optional maxlength="50" placeholder="np. całodobowo albo 06:00–22:00"></label>
+    <label>Opis (opcjonalnie)<input name="description" data-optional maxlength="300" placeholder="np. wjazd od ul. Krótkiej"></label>`,
   'Dodaj parking', async data => {
     const created = await api('parking-lots', 'POST', data);
     lotId = created.id;

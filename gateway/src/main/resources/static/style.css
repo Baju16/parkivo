@@ -97,6 +97,9 @@ h1 button svg { width: 24px; height: 24px }
 #lot, #address, .choice span, .record, .card, #fields, h2 { overflow-wrap: anywhere }
 .intro p { margin: 10px 0 28px; color: #cedeD8; gap: 7px; font-size: 15px }
 .intro p svg { width: 17px }
+.intro p[hidden] { display: none }
+.intro .meta { margin-top: -14px }
+.intro .meta + .meta { color: #a9c2ba; font-size: 14px }
 .primary { background: var(--lime); color: #123026; font-weight: 650; min-height: 44px; padding: 11px 18px }
 .primary:hover { background: #d3ff8b }
 #stats {
