@@ -8,7 +8,15 @@ def test_list_and_detail_of_seeded_lot(client):
     listing = client.get("/parking-lots")
     assert listing.status_code == 200
     assert listing.json() == [
-        {"id": 1, "name": "Parking Szpital", "address": "ul. lwowska 60"}
+        {
+            "id": 1,
+            "name": "Parking Szpital",
+            "address": "ul. lwowska 60",
+            "city": None,
+            "opening_hours": None,
+            "description": None,
+            "spaces_total": 3,
+        }
     ]
 
     detail = client.get("/parking-lots/1")

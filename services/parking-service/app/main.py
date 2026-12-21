@@ -16,6 +16,7 @@ from app.database import Base, make_database
 from app.messaging import BrokerUnavailableError, RabbitEventBroker
 from app.models import ParkingLot, ParkingLotCreate, ParkingSpace, SpaceCreate, SpaceStatus, SpaceType, StatusUpdate
 from app.repository import ParkingRepository
+from app.schema import upgrade_schema
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +48,9 @@ def create_app(database_url=None, redis_client=None, eureka_client=None, event_b
                 os.getenv("REDIS_URL", "redis://localhost:6379/0")
             )
             Base.metadata.create_all(engine)
+            added = upgrade_schema(engine)
+            if added:
+                logger.info("Dodano kolumny parking_lots: %s", ", ".join(added))
             app.state.engine = engine
             app.state.redis = client
             app.state.repository = ParkingRepository(sessions)

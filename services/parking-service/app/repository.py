@@ -1,4 +1,4 @@
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from app.db_models import ParkingLotRow, ParkingSpaceRow, ProcessedEventRow
@@ -16,8 +16,26 @@ def is_unique_violation(exc: IntegrityError) -> bool:
     return "UNIQUE" in str(exc.orig).upper()
 
 
-def lot_payload(row: ParkingLotRow) -> dict:
-    return {"id": row.id, "name": row.name, "address": row.address}
+def lot_payload(row: ParkingLotRow, spaces_total: int = 0) -> dict:
+    return {
+        "id": row.id,
+        "name": row.name,
+        "address": row.address,
+        "city": row.city,
+        "opening_hours": row.opening_hours,
+        "description": row.description,
+        "spaces_total": spaces_total,
+    }
+
+
+def count_spaces(db, lot_id: int | None = None) -> dict[int, int]:
+    """Liczba miejsc na parking (jedno zapytanie GROUP BY zamiast zapytania na każdy parking)."""
+    query = select(ParkingSpaceRow.parking_lot_id, func.count()).group_by(
+        ParkingSpaceRow.parking_lot_id
+    )
+    if lot_id is not None:
+        query = query.where(ParkingSpaceRow.parking_lot_id == lot_id)
+    return dict(db.execute(query).all())
 
 
 def space_payload(row: ParkingSpaceRow) -> dict:
@@ -38,15 +56,16 @@ class ParkingRepository:
 
     def list_lots(self) -> list[dict]:
         with self.sessions() as db:
-            rows = db.scalars(select(ParkingLotRow).order_by(ParkingLotRow.id))
-            return [lot_payload(r) for r in rows]
+            rows = db.scalars(select(ParkingLotRow).order_by(ParkingLotRow.id)).all()
+            totals = count_spaces(db)
+            return [lot_payload(r, totals.get(r.id, 0)) for r in rows]
 
     def get_lot(self, lot_id: int) -> dict:
         with self.sessions() as db:
             row = db.get(ParkingLotRow, lot_id)
             if row is None:
                 raise LookupError(f"Parking lot {lot_id} not found")
-            return lot_payload(row)
+            return lot_payload(row, count_spaces(db, lot_id).get(lot_id, 0))
 
     def create_lot(self, data: ParkingLotCreate) -> dict:
         try:
@@ -58,7 +77,13 @@ class ParkingRepository:
                     raise ValueError(
                         f"Parking lot with name '{data.name}' already exists"
                     )
-                row = ParkingLotRow(name=data.name, address=data.address)
+                row = ParkingLotRow(
+                    name=data.name,
+                    address=data.address,
+                    city=data.city,
+                    opening_hours=data.opening_hours,
+                    description=data.description,
+                )
                 db.add(row)
                 db.flush()
                 return lot_payload(row)

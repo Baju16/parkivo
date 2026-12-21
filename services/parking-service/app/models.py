@@ -15,9 +15,14 @@ class SpaceType(str, Enum):
 class ParkingLotCreate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     address: str = Field(min_length=1, max_length=200)
+    # pola opcjonalne: starsi klienci nadal mogą wysyłać tylko name i address
+    city: str | None = Field(default=None, min_length=1, max_length=100)
+    opening_hours: str | None = Field(default=None, min_length=1, max_length=50)  # np. "całodobowo"
+    description: str | None = Field(default=None, min_length=1, max_length=300)
 
 class ParkingLot(ParkingLotCreate):
     id: int
+    spaces_total: int = 0  # liczone z tabeli miejsc, nie zapisywane
 
 class SpaceCreate(BaseModel):
     number: str = Field(min_length=1, max_length=10) #np.A-12
