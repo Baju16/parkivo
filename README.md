@@ -159,8 +159,8 @@ Endpointy `/health`, `/ready`, `/docs` i `/openapi.json` pozostają wewnątrz us
 
 | Metoda i ścieżka | Sukces | Błędy | Znaczenie |
 |---|---|---|---|
-| `GET /api/parking-lots` | 200 | — | lista parkingów |
-| `POST /api/parking-lots` | 201 | 409, 422 | utworzenie parkingu |
+| `GET /api/parking-lots` | 200 | — | lista parkingów z liczbą miejsc (`spaces_total`) |
+| `POST /api/parking-lots` | 201 | 409, 422 | utworzenie parkingu: `name`, `address` oraz opcjonalnie `city`, `opening_hours`, `description` |
 | `GET /api/parking-lots/{id}` | 200 | 404, 422 | jeden parking |
 | `GET /api/parking-lots/{id}/spaces?status=&type=` | 200 (`[]` gdy brak) | 404, 422 | miejsca parkingu z filtrami |
 | `POST /api/parking-lots/{id}/spaces` | 201 | 404, 409, 422 | dodanie miejsca (status `FREE`) |
@@ -303,6 +303,7 @@ Po chwili wszystkie kontenery mają status `Up (healthy)`. Panele: Eureka `http:
 - Kliknij nazwę parkingu, aby wybrać lub dodać obiekt. Kafelki ze statystykami filtrują listę miejsc. Przycisk z trzema kropkami otwiera szczegóły miejsca.
 - Na karcie miejsca możesz utworzyć rezerwację lub zarejestrować wjazd. Po zakończeniu postoju otwórz **Płatności** i wybierz **Rozlicz**. Potwierdzenie zapisuje opłatę w aplikacji bez pobierania pieniędzy.
 - Po rezerwacji i płatności panel wywołuje odpowiedni endpoint `consume-events`, który przetwarza także wcześniejsze zdarzenia oczekujące w danej kolejce. Wjazd i wyjazd wymagają osobnego zapisu sesji i zmiany statusu miejsca. Przy rozbieżności aktywny postój ma pierwszeństwo w widoku zajętości. Ręczna zmiana statusu miejsca nie anuluje wpisu w usłudze rezerwacji.
+- Parking ma opcjonalne pola `city`, `opening_hours` i `description` (panel pokazuje je pod nazwą parkingu i na liście wyboru). Pole `spaces_total` jest liczone z tabeli miejsc. Starsza baza w wolumenie dostaje nowe kolumny przy starcie Parking Service (`app/schema.py`), więc `docker compose down -v` nie jest potrzebne.
 
 **Przykładowe zapytania przez bramkę:**
 
