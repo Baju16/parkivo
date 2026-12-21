@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Parkivo — Panel parkingu</title>
+  <link rel="icon" href="logo.svg">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <header>
+    <div class="wrap bar">
+      <a class="brand" href="#parking"><img width="38" height="38" src="logo.svg" alt="">Parkivo</a>
+      <nav aria-label="Menu główne"></nav>
+      <div class="sync">
+        <span id="connection" role="status">Łączenie…</span>
+        <button id="refresh" class="square" title="Odśwież dane" aria-label="Odśwież dane" data-icon="refresh"></button>
+      </div>
+    </div>
+  </header>
+  <main class="wrap">
+    <section class="hero" aria-label="Wybrany parking">
+      <img class="scene" src="parking.svg" alt="">
+      <div class="intro">
+        <h1><button id="choose" aria-haspopup="dialog" title="Wybierz lub dodaj parking">
+          <span id="lot">Parkivo</span><span data-icon="down"></span>
+        </button></h1>
+        <p><span data-icon="pin"></span><span id="address">Wczytywanie parkingów…</span></p>
+        <button class="primary" id="add" disabled><span data-icon="plus"></span><span id="add-label">Dodaj miejsce</span></button>
+      </div>
+    </section>
+    <div id="notice" role="alert" hidden></div>
+    <div id="stats" aria-label="Liczba miejsc według statusu"></div>
+    <section aria-labelledby="heading" id="panel" hidden>
+      <div class="tools">
+        <h2 id="heading"></h2>
+        <div class="controls">
+          <label class="search"><span data-icon="search"></span><input id="query" type="search" aria-label="Szukaj"></label>
+          <label class="filter"><span data-icon="filter"></span><select id="filter" aria-label="Filtruj według statusu"></select><span data-icon="down"></span></label>
+        </div>
+      </div>
+      <div id="items"></div>
+    </section>
+  </main>
+  <dialog aria-labelledby="dialog-heading">
+    <form>
+      <div class="dialog-top">
+        <h2 id="dialog-heading"></h2>
+        <button type="button" class="square" aria-label="Zamknij" data-action="close" data-icon="close"></button>
+      </div>
+      <div id="fields"></div>
+      <p id="error" role="alert"></p>
+      <div id="actions"></div>
+    </form>
+  </dialog>
+  <div id="toast" role="status"></div>
+</body>
+</html>
